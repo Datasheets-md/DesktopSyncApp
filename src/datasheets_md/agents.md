@@ -98,6 +98,27 @@ dimension corrected) reopens that item: after a pull its line says
 `unchecked` again with a new `version`. `package_dimensions` is refused while
 the drawing misses a dimension the package needs; the push says so.
 
+## When the public part moves
+
+A workspace part is a copy of a public catalogue part. When the public part
+changes, rows only it changed reach your copy by themselves. Rows you also
+changed, or confirmed, wait for a decision -- like a diverged branch after
+`git fetch upstream`.
+
+- `dsmd status`, `dsmd fetch` and `dsmd pull` print
+  `upstream  <part>: public part moved v1 -> v4, 7 rows to decide`.
+- A push of such a part still goes through, with a `warning` line. A
+  `WARNING` line means the push changed rows the public part also changed:
+  stop and show the user `dsmd upstream <part>` before going on.
+- `dsmd upstream <part>` lists each waiting row (`k`, why: `conflict` = both
+  sides changed, `confirmed` = you vouched for the old value, `cad` = your
+  CAD refused the public pins or package) with its `base`, `yours` and
+  `public` values.
+- Ask the user, then `dsmd upstream <part> --take <k>...` (the public value;
+  dsmd pulls the part afterwards) or `--keep <k>...` (yours; not offered
+  again until the public value changes). `--take-all` / `--keep-all` decide
+  every row. The update is resolved when no rows are left.
+
 ## Workspace settings
 
 Both files are YAML, pushed with the parts (settings first, so a category you

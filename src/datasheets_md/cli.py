@@ -44,6 +44,26 @@ def _repo_client(args):
     return repo, _client(repo.state["server"], repo.state["workspace_id"])
 
 
+def _part_name(path):
+    return path.rsplit("/", 1)[-1]
+
+
+def _upstream_line(note):
+    """`parts/F/X: public part moved v1 -> v4, 7 rows to decide (dsmd upstream X)`."""
+    if note.get("rows"):
+        return (f"upstream  {note['path']}: public part moved v{note.get('from_revision') or '?'} -> "
+                f"v{note['to_revision']}, {note['rows']} rows to decide (dsmd upstream {_part_name(note['path'])})")
+    return (f"upstream  {note['path']}: public part moved v{note.get('public_revision_base') or '?'} -> "
+            f"v{note['public_revision']}; the server is still bringing the part along, pull again shortly")
+
+
+def _line_text(line):
+    if not line:
+        return "(none)"
+    return ", ".join(f"{key}={value}" for key, value in line.items()
+                     if key not in ("k", "section") and value not in (None, "", [], {}))
+
+
 # ----- commands ----------------------------------------------------------------------
 
 def cmd_login(args, out):
@@ -91,7 +111,7 @@ def cmd_fetch(args, out):
         got = sync.fetch(repo, client, say=out.say)
     out.result(got, (f"{got['changed_files']} files and {got['changed_datasheets']} datasheets changed on the server "
                      f"({got['new_parts']} new parts, {got['removed_parts']} removed, {got['moved_parts']} moved); "
-                     "run dsmd pull to merge them"))
+                     "run dsmd pull to merge them" + "".join("\n" + _upstream_line(n) for n in got["upstream"])))
 
 
 def cmd_pull(args, out):
@@ -105,6 +125,7 @@ def cmd_pull(args, out):
     lines += [f"CONFLICT  {c['path']} ({c['conflicts']} rows)" for c in report["conflicts"]]
     lines += [f"saved     {p} (your edit of a read-only file)" for p in report["saved_local"]]
     lines += [f"warning   {w}" for w in report["warnings"]]
+    lines += [_upstream_line(n) for n in report["upstream"]]
     out.result(report, "\n".join(lines))
     return EXIT_PARTIAL if report["conflicts"] or report.get("library_error") else EXIT_OK
 
@@ -119,6 +140,7 @@ def cmd_status(args, out):
     lines += [f"{s['state']:<22} {s['path']}" for s in report["settings"] + report["datasheets"]]
     lines += [f"generated, will be overwritten: {p}" for p in report["generated_edited"]]
     lines += [f"untracked, ignored: {p}/" for p in report["untracked"]]
+    lines += [_upstream_line(n) for n in report["upstream"]]
     if report["incomplete"]:
         lines.append(f"The clone did not finish; continue it with: {report['incomplete']}")
     elif report["library_missing"]:
@@ -154,12 +176,52 @@ def cmd_push(args, out):
     repo, client = _repo_client(args)
     with repo.lock():
         result = sync.push(repo, client, args.message, say=out.say)
-    lines = [f"applied   {r['path']}" for r in result["applied"]]
+    lines = []
+    for r in result["applied"]:
+        lines.append(f"applied   {r['path']}")
+        note = r.get("upstream")
+        if note and note["touched"]:
+            lines.append(f"WARNING   {r['path']}: this push changed rows its public part also changed and that wait "
+                         f"for your decision ({', '.join(note['touched'])}); compare: dsmd upstream {_part_name(r['path'])}")
+        elif note:
+            lines.append(f"warning   {r['path']}: its public part moved v{note.get('from_revision') or '?'} -> "
+                         f"v{note['to_revision']}; {note['rows']} rows wait for your decision: "
+                         f"dsmd upstream {_part_name(r['path'])}")
     lines += [f"stale     {r['path']}: changed on the server; run dsmd pull, then push again" for r in result["stale"]]
     for r in result["rejected"]:
         lines += [f"rejected  {_where(r['path'], e)}: {e['error']}" for e in r["errors"]] or [f"rejected  {r['path']}"]
     out.result(result, "\n".join(lines) or "Nothing to push.")
     return EXIT_PARTIAL if result["stale"] or result["rejected"] else EXIT_OK
+
+
+def cmd_upstream(args, out):
+    repo, client = _repo_client(args)
+    take = "all" if args.take_all else args.take or []
+    keep = "all" if args.keep_all else args.keep or []
+    with repo.lock():
+        if not (take or keep):
+            shown = sync.upstream_show(repo, client, args.part)
+            update = shown["upstream_update"]
+            if update is None:
+                out.result(shown, f"{shown['path']}: nothing to decide; it follows its public part")
+                return
+            lines = [f"{shown['path']}: public part moved v{update.get('from_revision') or '?'} -> "
+                     f"v{update['to_revision']}, {len(update['rows'])} rows to decide"]
+            for row in update["rows"]:
+                lines += [f"  {row['reason']:<9} {row['k']}  ({row['section']}, {row['op']})",
+                          f"      base    {_line_text(row.get('base'))}",
+                          f"      yours   {_line_text(row.get('current'))}",
+                          f"      public  {_line_text(row.get('proposed'))}"]
+            lines.append(f"Decide: dsmd upstream {args.part} --take <k>... | --keep <k>... | --take-all | --keep-all")
+            out.result(shown, "\n".join(lines))
+            return
+        done = sync.upstream_decide(repo, client, args.part, take, keep, say=out.say)
+    left = done["upstream_update"]
+    lines = [f"took      {k}" for k in done["taken"]] + [f"kept      {k}" for k in done["kept"]]
+    lines.append(f"{len(left['rows'])} rows still to decide" if left else f"{done['path']}: nothing left to decide")
+    if done.get("pull"):
+        lines.append("Pulled the part as the server has it now.")
+    out.result(done, "\n".join(lines))
 
 
 def cmd_log(args, out):
@@ -326,6 +388,13 @@ def parser():
     add("restore", cmd_restore, "discard local changes").add_argument("target", nargs="?", help="part or path")
     add("push", cmd_push, "send local changes (parts and settings) to the workspace").add_argument(
         "-m", "--message", required=True, help="what changed and why")
+    cmd = add("upstream", cmd_upstream, "list the rows a part's public part changed that wait for your decision; "
+                                        "take the public value or keep yours")
+    cmd.add_argument("part", help="part number, uuid or folder")
+    cmd.add_argument("--take", nargs="+", metavar="K", help="take the public value of these rows")
+    cmd.add_argument("--keep", nargs="+", metavar="K", help="keep your value of these rows")
+    cmd.add_argument("--take-all", action="store_true", help="take every offered row")
+    cmd.add_argument("--keep-all", action="store_true", help="keep your value of every offered row")
     cmd = add("log", cmd_log, "server-side history of pushes")
     cmd.add_argument("part", nargs="?")
     cmd.add_argument("--page", type=int, default=1)

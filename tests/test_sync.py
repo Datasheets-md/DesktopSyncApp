@@ -418,3 +418,58 @@ def test_an_older_layout_moves_into_family_folders(tmp_path, server):
     assert repo.working(f"{SHEET}/images/ff44.png").exists()
     assert not repo.working("parts/TI").exists() and not repo.working("datasheets").exists()
     assert sync.status(repo)["clean"]
+
+
+# ----- the public part moved (#1284) -------------------------------------------------------------
+
+def _offer(server):
+    server.updates[PART] = {"uuid": "u1", "from_revision": 1, "to_revision": 4, "rows": [
+        {"k": "a1", "section": "electrical", "op": "edit", "reason": "conflict",
+         "base": row("a1", "VOH", "1.9"), "current": row("a1", "VOH", "1.9"), "proposed": row("a1", "VOH", "2.1")},
+        {"k": "b2", "section": "electrical", "op": "edit", "reason": "confirmed",
+         "base": row("b2", "VOL", "0.1"), "current": row("b2", "VOL", "0.1"), "proposed": row("b2", "VOL", "0.2")}]}
+
+
+@pytest.fixture
+def online(repo, server, monkeypatch):
+    """The CLI talking to the fake server."""
+    monkeypatch.setattr(cli, "_repo_client", lambda args: (Repo.find(args.C), server))
+
+
+def test_status_and_pull_show_rows_to_decide(repo, server, capsys, online):
+    assert sync.status(repo)["upstream"] == []
+    _offer(server)
+    assert cli.main(["-C", str(repo.root), "pull"]) == 0
+    assert "public part moved v1 -> v4, 2 rows to decide (dsmd upstream SN74HC00N)" in capsys.readouterr().out
+    [note] = sync.status(Repo.find(repo.root))["upstream"]
+    assert note["path"] == PATH and note["rows"] == 2
+    assert cli.main(["-C", str(repo.root), "status"]) == 0
+    assert "2 rows to decide" in capsys.readouterr().out
+
+
+def test_push_warns_and_names_the_offered_rows_it_changed(repo, server, capsys, online):
+    _offer(server)
+    rel = f"{PATH}/parameters.jsonl"
+    repo.write(repo.working(rel), repo.read(repo.working(rel)).replace('"20"', '"25"'))
+    assert cli.main(["-C", str(repo.root), "push", "-m", "Icc"]) == 0
+    text = capsys.readouterr().out
+    assert "warning" in text and "2 rows wait for your decision" in text and "WARNING" not in text
+    server.updates[PART]["rows"][0]["k"] = "c3"     # the row this push edits is offered now
+    repo.write(repo.working(rel), repo.read(repo.working(rel)).replace('"25"', '"30"'))
+    assert cli.main(["-C", str(repo.root), "push", "-m", "Icc"]) == 0
+    assert "WARNING" in capsys.readouterr().out
+
+
+def test_upstream_lists_then_takes_and_keeps(repo, server, capsys, online):
+    _offer(server)
+    assert cli.main(["-C", str(repo.root), "upstream", "SN74HC00N"]) == 0
+    text = capsys.readouterr().out
+    assert "conflict  a1" in text and "public  name=VOH, value=2.1" in text
+    with pytest.raises(sync.RepoError):
+        sync.upstream_decide(repo, server, "SN74HC00N", take=["zz"])
+    done = sync.upstream_decide(repo, server, "SN74HC00N", take=["a1"])
+    assert server.decisions == [{"take": ["a1"], "keep": []}] and "pull" in done
+    assert sync.status(Repo.find(repo.root))["upstream"][0]["rows"] == 1
+    assert cli.main(["-C", str(repo.root), "upstream", "SN74HC00N", "--keep-all"]) == 0
+    assert "nothing left to decide" in capsys.readouterr().out
+    assert server.decisions[-1] == {"take": [], "keep": ["b2"]} and sync.status(Repo.find(repo.root))["upstream"] == []

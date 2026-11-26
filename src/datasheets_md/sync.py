@@ -187,6 +187,7 @@ def clone(client, workspace_ident, directory, parts=None, say=_quiet):
             raise
         del repo.state["incomplete"]
         repo.state["cursor"] = manifest.get("cursor")
+        _remember_upstream(repo, manifest)
         repo.save()
         error = _try_library(repo, client, say)
     return {"root": str(repo.root), "workspace": workspace, "parts": len(manifest["parts"]), "files": files,
@@ -286,13 +287,31 @@ def fetch(repo, client, say=_quiet):
         pending_sheets[folder] = sheets[folder]["etag"]
     repo.write(incoming / "manifest.json", json.dumps({"manifest": manifest, "pending": pending,
                                                        "datasheets": pending_sheets}))
+    _remember_upstream(repo, manifest)
+    repo.save()
     new = [p for p in manifest["parts"] if p["uuid"] not in known]
     gone = _gone(manifest, known)
     moved = [p for p in manifest["parts"] if p["uuid"] in known and known[p["uuid"]]["path"] != p["path"]]
     changed_parts = {key.split("/", 1)[0] for key in pending if "/" in key and not key.startswith("settings/")}
     return {"changed_files": len(pending), "changed_parts": len(changed_parts - {p["uuid"] for p in new}),
             "new_parts": len(new), "removed_parts": len(gone), "moved_parts": len(moved),
-            "changed_datasheets": len(pending_sheets)}
+            "changed_datasheets": len(pending_sheets), "upstream": upstream_notes(repo)}
+
+
+def _remember_upstream(repo, manifest):
+    """The manifest's `upstream` (whole on every answer): the parts whose public part moved,
+    with the rows waiting for a decision. Kept in the state for an offline dsmd status.
+    A server without it leaves nothing to show."""
+    repo.state["upstream"] = manifest.get("upstream") or {}
+
+
+def upstream_notes(repo):
+    """[{uuid, path, public_revision, public_revision_base, from_revision, to_revision, rows}]
+    for the tracked parts the last fetch said have news from their public part."""
+    parts = repo.parts()
+    return sorted(({"uuid": uuid, "path": parts[uuid]["path"], **note}
+                   for uuid, note in (repo.state.get("upstream") or {}).items() if uuid in parts),
+                  key=lambda note: note["path"])
 
 
 def _gone(manifest, known):
@@ -540,7 +559,7 @@ def status(repo):
     incomplete, missing = bool(repo.state.get("incomplete")), library_missing(repo)
     return {"workspace": {"id": repo.state["workspace_id"], "name": repo.state.get("workspace_name")},
             "server": repo.state["server"], "parts": parts, "settings": settings, "datasheets": datasheets,
-            "untracked": untracked, "generated_edited": generated,
+            "untracked": untracked, "generated_edited": generated, "upstream": upstream_notes(repo),
             "incomplete": _resume_command(repo) if incomplete else None, "library_missing": missing,
             "nothing_to_push": not (parts or settings or datasheets or generated),
             "clean": not (parts or settings or datasheets or generated or incomplete or missing)}
@@ -644,6 +663,8 @@ def push(repo, client, message, say=_quiet):
             uuid = outcome["uuid"]
             entry = repo.parts().get(uuid, {"path": uuid, "files": {}})
             line = {"uuid": uuid, "path": entry["path"], "errors": outcome.get("errors") or []}
+            if outcome.get("upstream"):
+                line["upstream"] = outcome["upstream"]
             result.setdefault(outcome["status"], []).append(line)
             if outcome["status"] != "applied":
                 continue
@@ -656,6 +677,49 @@ def push(repo, client, message, say=_quiet):
     if cad_changed:
         build_library(repo, client, say)
     return result
+
+
+# ----- upstream: the public part moved -----------------------------------------------------------
+
+def upstream_show(repo, client, ident):
+    """The part's open update from its public part ({uuid, from_revision, to_revision, rows}) or None."""
+    uuid = repo.resolve(ident)
+    update = client.get(f"/workspace/components/{uuid}/revisions/").get("upstream_update")
+    _note_rows(repo, uuid, update)
+    repo.save()
+    return {"uuid": uuid, "path": repo.parts()[uuid]["path"], "upstream_update": update}
+
+
+def upstream_decide(repo, client, ident, take=(), keep=(), say=_quiet):
+    """Take the public value of rows (`k`) or keep the part's own. Taken rows change the
+    part on the server, so a pull follows."""
+    _require_finished(repo)
+    shown = upstream_show(repo, client, ident)
+    update, uuid = shown["upstream_update"], shown["uuid"]
+    if update is None:
+        raise RepoError(f"{shown['path']} has no update from its public part to decide")
+    offered = [row["k"] for row in update["rows"]]
+    take, keep = (offered if take == "all" else list(take)), (offered if keep == "all" else list(keep))
+    unknown = sorted((set(take) | set(keep)) - set(offered))
+    if unknown:
+        raise RepoError(f"not offered for {shown['path']}: {', '.join(unknown)}; dsmd upstream {ident} lists them")
+    left = client.post(f"/workspace/components/{uuid}/upstream/", {"take": take, "keep": keep}).get("upstream_update")
+    _note_rows(repo, uuid, left)
+    repo.save()
+    out = {**shown, "taken": take, "kept": keep, "upstream_update": left}
+    if take:
+        out["pull"] = pull(repo, client, say=say)
+    return out
+
+
+def _note_rows(repo, uuid, update):
+    """Bring the remembered note of one part up to date with what the server just said."""
+    notes = repo.state.setdefault("upstream", {})
+    if update is None:
+        notes.pop(uuid, None)
+    else:
+        notes[uuid] = {**notes.get(uuid, {}), "from_revision": update["from_revision"],
+                       "to_revision": update["to_revision"], "rows": len(update["rows"])}
 
 
 # ----- log / parts / pdf / open ------------------------------------------------------------------
