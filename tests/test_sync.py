@@ -288,16 +288,58 @@ def test_datasheet_is_one_folder_shared_by_the_family(repo, server):
     assert not repo.working("datasheets").exists() and not repo.base("datasheets").exists()
 
 
-def test_edited_datasheet_is_read_only(repo, server):
+def test_edited_datasheet_is_pushed_and_takes_the_servers_text(repo, server):
     rel = f"{SHEET}/datasheet.md"
-    repo.write(repo.working(rel), "mine\n")
-    assert sync.status(repo)["datasheets"] == [{"path": rel, "state": "read-only-edited"}]
-    assert rel in sync._selected(repo, None)
-    with pytest.raises(sync.PushRefused):
-        sync.push(repo, server, "x")
-    server.datasheets[SHEET]["text"] += "more\n"
-    assert sync.pull(repo, server)["saved_local"] == [rel + ".local"]
-    assert repo.read(repo.working(rel)) == server.datasheets[SHEET]["text"]
+    repo.write(repo.working(rel), repo.read(repo.working(rel)).replace("Pinout", "Pin layout"))
+    assert sync.status(repo)["datasheets"] == [{"path": rel, "state": "modified"}]
+    base = etag(server.datasheets[SHEET]["text"])
+    result = sync.push(repo, server, "fix OCR")
+    assert [r["path"] for r in result["applied"]] == [rel]
+    assert server.pushes[-1] == {"message": "fix OCR", "datasheets": {SHEET: {
+        "base_etag": base, "content": server.datasheets[SHEET]["text"]}}}
+    assert "Pin layout" in server.datasheets[SHEET]["text"]
+    assert sync.status(repo)["datasheets"] == [] and sync._sheets(repo)[SHEET] == etag(server.datasheets[SHEET]["text"])
+
+
+def test_rejected_datasheet_stays_modified(repo, server):
+    rel = f"{SHEET}/datasheet.md"
+    repo.write(repo.working(rel), "## Page 9\n")
+    server.reject = "only the text under a {{para:...}} line can change"
+    assert sync.push(repo, server, "x")["rejected"][0]["errors"][0]["line"] == 3
+    assert sync.status(repo)["datasheets"] == [{"path": rel, "state": "modified"}]
+
+
+def test_datasheet_merges_by_block_on_pull(repo, server):
+    rel = f"{SHEET}/datasheet.md"
+    two = "## Page 1\n{{para:p1 bbox=0,0,1,1}}\nOne\n\n{{para:p2 bbox=0,0,1,1}}\nTwo\n"
+    server.datasheets[SHEET]["text"] = two
+    sync.pull(repo, server)
+    repo.write(repo.working(rel), two.replace("One", "Uno"))
+    server.datasheets[SHEET]["text"] = two.replace("Two", "Dos")
+    report = sync.pull(repo, server)
+    assert report["conflicts"] == [] and report["merged"] == [rel]
+    assert repo.read(repo.working(rel)) == two.replace("One", "Uno").replace("Two", "Dos")
+    repo.write(repo.working(rel), two.replace("One", "Uno").replace("Dos", "Deux"))
+    server.datasheets[SHEET]["text"] = two.replace("Two", "Zwei")
+    assert sync.pull(repo, server)["conflicts"][0]["conflicts"] == 1
+
+
+def test_additional_documents_have_folders_of_their_own(repo, server):
+    note = f"{SHEET}/documents/AN-1"
+    server.datasheets[note] = {"part": PART, "document": "doc-2", "images": {"aa.png": b"PNG2"},
+                               "text": "## Page 1\n{{para:n1 bbox=0,0,1,1}}\nApp note\n"}
+    assert sync.pull(repo, server)["changed_datasheets"] == 1
+    assert repo.read(repo.working(f"{note}/datasheet.md")).endswith("App note\n")
+    assert repo.working(f"{note}/images/aa.png").read_bytes() == b"PNG2"
+    assert repo.working(f"{note}/note.pdf").read_bytes() == b"%PDF-note-doc-2"
+    assert "{{figure:ff44" in repo.read(repo.working(f"{SHEET}/datasheet.md"))
+    assert sync.status(repo)["untracked"] == []
+    repo.write(repo.working(f"{note}/datasheet.md"), repo.read(repo.working(f"{note}/datasheet.md")).replace("App", "Application"))
+    assert [r["path"] for r in sync.push(repo, server, "x")["applied"]] == [f"{note}/datasheet.md"]
+    assert server.datasheets[note]["text"].endswith("Application note\n")
+    del server.datasheets[note]
+    sync.pull(repo, server)
+    assert not repo.working(f"{note}/datasheet.md").exists() and not repo.working(f"{note}/note.pdf").exists()
 
 
 def test_pull_drops_the_per_part_copies_of_an_older_clone(repo, server):

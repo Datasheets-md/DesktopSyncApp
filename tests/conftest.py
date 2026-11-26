@@ -77,7 +77,12 @@ class FakeServer:
                    "settings": {p: etag(t) for p, t in self.settings.items()},
                    "parts": [{"uuid": u, "path": p["path"], "files": {n: etag(t) for n, t in p["files"].items()}}
                              for u, p in self.parts.items()],
-                   "datasheets": {f: {"etag": etag(d["text"]), "part": d["part"]} for f, d in self.datasheets.items()},
+                   "datasheets": {f: {"etag": etag(d["text"]), "part": d["part"]}
+                                  for f, d in self.datasheets.items() if not d.get("document")},
+                   # an additional document carries its own PDF
+                   "documents": {f: {"etag": etag(d["text"]), "part": d["part"], "document": d["document"],
+                                     "pdf": {"name": "note.pdf", "etag": etag(d["text"])}}
+                                 for f, d in self.datasheets.items() if d.get("document")},
                    "pdfs": {f: {"name": d["name"], "etag": etag(d["data"].decode()), "part": d["part"]}
                             for f, d in self.pdfs.items()}}
             if not self.incremental:
@@ -92,8 +97,10 @@ class FakeServer:
                 out["deleted"] = self.deletions[deletions:]
             return out
         if path.endswith("/download-markdown/"):
+            document = params.pop("document_uuid", None)
             assert params == {"images": "zip", "metadata": "keep", "title": "omit"}
-            sheet = next((d for d in self.datasheets.values() if d["part"] == path.split("/")[3]), None)
+            sheet = next((d for d in self.datasheets.values()
+                          if d["part"] == path.split("/")[3] and d.get("document") == document), None)
             if sheet is None:
                 raise ApiError("Component not found.", 404)
             buffer = io.BytesIO()
@@ -102,6 +109,8 @@ class FakeServer:
                 for name, data in sheet["images"].items():
                     archive.writestr(f"images/{name}", data)
             return SimpleNamespace(content=buffer.getvalue())
+        if path.endswith("/download-pdf/") and params:
+            return SimpleNamespace(content=b"%PDF-note-" + params["document_uuid"].encode())
         if path.endswith("/download-pdf/"):
             pdf = next((d for d in self.pdfs.values() if d["part"] == path.split("/")[3]), None)
             if pdf is None:
@@ -146,8 +155,20 @@ class FakeServer:
                 self.settings[name] = f["content"]
                 settings.append({"path": name, "status": "applied", "errors": [],
                                  "files": {name: {"etag": etag(f["content"]), "content": f["content"]}}})
+            sheets = []
+            for folder, f in (body.get("datasheets") or {}).items():
+                sheet = self.datasheets[folder]
+                if etag(sheet["text"]) != f["base_etag"]:
+                    sheets.append({"path": folder, "status": "stale", "errors": []})
+                elif self.reject:
+                    sheets.append({"path": folder, "status": "rejected", "errors": [
+                        {"file": f"{folder}/datasheet.md", "line": 3, "error": self.reject}]})
+                else:
+                    sheet["text"] = f["content"]
+                    sheets.append({"path": folder, "status": "applied", "errors": [], "etag": etag(f["content"]),
+                                   "content": f["content"]})
             out = []
-            for item in body["parts"]:
+            for item in body.get("parts", []):
                 part = self.parts[item["uuid"]]
                 if any(etag(part["files"][n]) != f["base_etag"] for n, f in item["files"].items()):
                     out.append({"uuid": item["uuid"], "status": "stale", "errors": [], "files": {}})
@@ -161,7 +182,7 @@ class FakeServer:
                 out.append({"uuid": item["uuid"], "status": "applied", "errors": [],
                             "files": {f"{part['path']}/{n}": {"etag": etag(t), "content": t}
                                       for n, t in part["files"].items()}})
-            return {"parts": out, "settings": settings}
+            return {"parts": out, "settings": settings, "datasheets": sheets}
         raise ApiError(f"unexpected POST {path}", 404)
 
 
