@@ -52,12 +52,23 @@ shell; add `--json` to any command for machine-readable output.
   not supported. Every confirmation carries your name and the time.
 - Never edit `library/` (generated) or `part.yaml` (read-only); `push`
   refuses them. `dsmd restore <path>` undoes a local edit.
-- In `datasheet.md` change only the text under a `{{para:...}}`,
-  `{{table:...}}` or `{{figure:...}}` line (a figure's text is its caption).
-  Keep every marker line, `## Page N` heading and `{{section:...}}` line as
-  pulled; `push` rejects a file that moves, adds or removes one. A table stays
-  a pipe table with a `| --- |` separator and the same number of cells in
-  every row; the `{{row:...}}` markers may be left out. Each changed block is
+- In `datasheet.md` change the text under a `{{para:...}}`, `{{table:...}}`
+  or `{{figure:...}}` line (a figure's text is its caption). Keep every
+  `## Page N` heading, `{{section:...}}` line and marker line as pulled and in
+  its order; `push` rejects a file that moves or edits one, except:
+  - A table may be rewritten whole, with more or fewer rows and columns: it
+    stays a pipe table with a `| --- |` separator and the same number of cells
+    in every row (the `{{row:...}}` markers may be left out). Its marker line's
+    `header_rows=N` (how many rows are header) and `spans=r.c:RxC,...` (merged
+    cells: row.column, 0-based counting the header rows, then rows x columns
+    covered; a merged cell's text sits in its first cell) may change.
+    Changing the column count without new `spans=` drops the merged cells.
+  - Text that belongs in a block of its own: cut it out and put it under a
+    new `{{para:new}}` (or `{{table:new ...}}`, `{{figure:new}}`) line right
+    after the block it came from. `push` gives it an id.
+  - A block may be removed, line and text. `push` refuses it while a part's
+    parameters, pins or CAD data cite the block (or one of its rows).
+  Each changed block is
   a correction of the workspace's copy: it applies for the workspace at once
   and, on a datasheet from the public library, is proposed to the library.
   The PDF next to it is the reference.
