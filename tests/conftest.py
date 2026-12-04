@@ -136,6 +136,9 @@ class FakeServer:
             self.feedback.append(body)
             return {"id": 1}
         if path == "/workspace/sync/push/":
+            if not (body.get("parts") or body.get("settings") or body.get("datasheets")):
+                # as main-api: a push carries at least one non-empty batch
+                raise ApiError("parts must be a list, settings and datasheets objects, and at least one non-empty", 400)
             self.pushes.append(body)
             settings = []
             for name, f in (body.get("settings") or {}).items():

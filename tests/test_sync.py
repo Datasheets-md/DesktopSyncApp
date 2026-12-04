@@ -293,8 +293,10 @@ def test_edited_datasheet_is_pushed_and_takes_the_servers_text(repo, server):
     repo.write(repo.working(rel), repo.read(repo.working(rel)).replace("Pinout", "Pin layout"))
     assert sync.status(repo)["datasheets"] == [{"path": rel, "state": "modified"}]
     base = etag(server.datasheets[SHEET]["text"])
+    pushes = len(server.pushes)
     result = sync.push(repo, server, "fix OCR")
     assert [r["path"] for r in result["applied"]] == [rel]
+    assert len(server.pushes) == pushes + 1, "only the datasheet request: no empty parts batch first"
     assert server.pushes[-1] == {"message": "fix OCR", "datasheets": {SHEET: {
         "base_etag": base, "content": server.datasheets[SHEET]["text"]}}}
     assert "Pin layout" in server.datasheets[SHEET]["text"]

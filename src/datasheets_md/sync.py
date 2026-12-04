@@ -637,7 +637,8 @@ def push(repo, client, message, say=_quiet):
     if not items and not settings and not datasheets:
         return result
     cad_changed = False
-    for start in range(0, max(len(items), 1), BATCH_PARTS):
+    # one request when only settings changed; none when only datasheets did (an empty push is a 400)
+    for start in range(0, len(items) or (1 if settings else 0), BATCH_PARTS):
         batch = items[start:start + BATCH_PARTS]
         body = {"message": message, "parts": batch}
         if start == 0 and settings:
