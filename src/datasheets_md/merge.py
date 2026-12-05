@@ -2,7 +2,9 @@
 
 `parameters.jsonl` merges by row key `k`, `pins.csv` by pin `id`: two edits to
 different rows never conflict, two different edits to the same row conflict
-on that row only. The YAML files (cad.yaml, settings/*.yaml) merge key by key,
+on that row only. `datasheet.md` merges by block (the text from one
+`{{para|table|figure:<id>}}` line to the next), so edits of different blocks
+never conflict. The YAML files (cad.yaml, settings/*.yaml) merge key by key,
 recursing into mappings, so edits under different keys never conflict; any
 clash there falls back to a whole-file conflict. Everything else merges as a
 whole file. A conflict is written inline:
@@ -16,6 +18,7 @@ whole file. A conflict is written inline:
 import csv
 import io
 import json
+import re
 
 import yaml
 
@@ -193,7 +196,38 @@ def merge_yaml(base, local, server):
     return yaml.safe_dump(merged, sort_keys=True, allow_unicode=True, default_flow_style=False), 0
 
 
-MERGERS = {"parameters.jsonl": merge_jsonl, "pins.csv": merge_csv, "cad.yaml": merge_yaml}
+# ----- datasheet.md --------------------------------------------------------------
+
+_BLOCK_HEAD = re.compile(r"^\{\{(?:para|table|figure):([A-Za-z0-9_-]+)", re.MULTILINE)
+
+
+def _blocks(text):
+    """[(block id, text)] from one block line to the next; the text before the first is ""."""
+    starts = [(m.start(), m.group(1)) for m in _BLOCK_HEAD.finditer(text or "")]
+    cuts = [(0, ""), *starts] if not starts or starts[0][0] else starts
+    return [(key, text[at:(cuts[i + 1][0] if i + 1 < len(cuts) else len(text))]) for i, (at, key) in enumerate(cuts)]
+
+
+def merge_markdown(base, local, server):
+    """(text, conflicts): block by block. A server that re-read the document (other
+    blocks) falls back to a whole-file merge."""
+    b, loc, s = _blocks(base), _blocks(local), _blocks(server)
+    if not ([k for k, _ in b] == [k for k, _ in loc] == [k for k, _ in s]):
+        return merge_whole(base, local, server)
+    out, conflicts = [], 0
+    for (_, base_text), (_, mine), (_, theirs) in zip(b, loc, s):
+        if mine in (base_text, theirs):
+            out.append(theirs)
+        elif theirs == base_text:
+            out.append(mine)
+        else:
+            out.append("\n".join(_block(mine.rstrip("\n").split("\n"), theirs.rstrip("\n").split("\n"))) + "\n\n")
+            conflicts += 1
+    return "".join(out), conflicts
+
+
+MERGERS = {"parameters.jsonl": merge_jsonl, "pins.csv": merge_csv, "cad.yaml": merge_yaml,
+           "datasheet.md": merge_markdown}
 
 
 def merge(name, base, local, server):
