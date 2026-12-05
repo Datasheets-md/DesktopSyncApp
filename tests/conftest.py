@@ -57,6 +57,8 @@ class FakeServer:
         # A server with component revisions: a cursor, `since`, `deleted`.
         self.incremental = False
         self.changes, self.deletions, self.since_seen = [], [], []
+        # Open updates from the public part: {uuid: {uuid, from_revision, to_revision, rows}}.
+        self.updates, self.decisions = {}, []
 
     def touch(self, uuid):
         self.changes.append(uuid)
@@ -84,7 +86,10 @@ class FakeServer:
                                      "pdf": {"name": "note.pdf", "etag": etag(d["text"])}}
                                  for f, d in self.datasheets.items() if d.get("document")},
                    "pdfs": {f: {"name": d["name"], "etag": etag(d["data"].decode()), "part": d["part"]}
-                            for f, d in self.pdfs.items()}}
+                            for f, d in self.pdfs.items()},
+                   "upstream": {u: {"public_revision": d["to_revision"], "public_revision_base": d["to_revision"],
+                                    "from_revision": d["from_revision"], "to_revision": d["to_revision"],
+                                    "rows": len(d["rows"])} for u, d in self.updates.items()}}
             if not self.incremental:
                 return out
             since = (params or {}).get("since")
@@ -123,6 +128,8 @@ class FakeServer:
             return {"components": [], "has_next": False}
         if path == "/workspace/components/cad-export/":
             return {"parts": []}
+        if path.startswith("/workspace/components/") and path.endswith("/revisions/"):
+            return {"upstream_update": self.updates.get(path.split("/")[3])}
         if path == "/workspace/sync/log/":
             return {"entries": [], "next_page": None}
         raise ApiError(f"unexpected GET {path}", 404)
@@ -132,6 +139,14 @@ class FakeServer:
             files = self._files()
             return {"files": {p: {"etag": etag(files[p]), "content": files[p]} for p in body["paths"] if p in files},
                     "missing": [p for p in body["paths"] if p not in files]}
+        if path.startswith("/workspace/components/") and path.endswith("/upstream/"):
+            uuid = path.split("/")[3]
+            self.decisions.append(body)
+            update = self.updates[uuid]
+            update["rows"] = [r for r in update["rows"] if r["k"] not in body["take"] + body["keep"]]
+            if not update["rows"]:
+                del self.updates[uuid]
+            return {"upstream_update": self.updates.get(uuid)}
         if path == "/mcp/feedback/":
             self.feedback.append(body)
             return {"id": 1}
@@ -180,11 +195,19 @@ class FakeServer:
                     out.append({"uuid": item["uuid"], "status": "rejected", "files": {},
                                 "errors": [{"file": "parameters.jsonl", "line": 2, "error": self.reject}]})
                     continue
+                before = part["files"]["parameters.jsonl"].splitlines()
                 for name, f in item["files"].items():
                     part["files"][name] = f["content"]
+                changed = set(part["files"]["parameters.jsonl"].splitlines()) ^ set(before)
                 out.append({"uuid": item["uuid"], "status": "applied", "errors": [],
                             "files": {f"{part['path']}/{n}": {"etag": etag(t), "content": t}
                                       for n, t in part["files"].items()}})
+                update = self.updates.get(item["uuid"])
+                if update:
+                    out[-1]["upstream"] = {"from_revision": update["from_revision"], "to_revision": update["to_revision"],
+                                           "rows": len(update["rows"]),
+                                           "touched": [r["k"] for r in update["rows"]
+                                                       if any(f'"k":"{r["k"]}"' in line for line in changed)]}
             return {"parts": out, "settings": settings, "datasheets": sheets}
         raise ApiError(f"unexpected POST {path}", 404)
 
