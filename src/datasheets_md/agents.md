@@ -12,10 +12,15 @@ shell; add `--json` to any command for machine-readable output.
    - `parts/<family>/<PN>/pins.csv` -- one physical pin per line; `source` is the
      element id in `datasheet.md` the pin was read from.
    - `parts/<family>/<PN>/cad.yaml` -- the part's CAD configuration.
+   - `parts/<family>/datasheet.md` and `parts/<family>/documents/<name>/datasheet.md`
+     -- the digitised text of the family's datasheet and of its other documents
+     (app notes, errata), to fix what the OCR misread (see below).
 
    `parts/<family>/` is one folder per family (`<family name>_<manufacturer>`),
    holding its parts' folders and the family's `datasheet.md`, `images/` and
-   original PDF (unless `dsmd.toml` sets `pdf = false`).
+   original PDF (unless `dsmd.toml` sets `pdf = false`). Each additional
+   document of the family has the same three in `documents/<pdf name>/`
+   (`documents:` in `part.yaml` lists them).
    - `settings/mappings/<id>-<name>.yaml`, `settings/symbol_style.yaml` -- the
      workspace's settings (see below; owner or admin only).
 4. `dsmd diff` -- and show the diff to the user before pushing.
@@ -45,11 +50,31 @@ shell; add `--json` to any command for machine-readable output.
 - To confirm a row is right, run `dsmd confirm <part> <k>` (or change its
   `review` from `unchecked` to `confirmed`). Unconfirming a parameter row is
   not supported. Every confirmation carries your name and the time.
-- Never edit `library/` (generated), `part.yaml` or `datasheet.md`
-  (read-only); `push` refuses them. `dsmd restore <path>` undoes a local edit.
+- Never edit `library/` (generated) or `part.yaml` (read-only); `push`
+  refuses them. `dsmd restore <path>` undoes a local edit.
+- In `datasheet.md` change the text under a `{{para:...}}`, `{{table:...}}`
+  or `{{figure:...}}` line (a figure's text is its caption). Keep every
+  `## Page N` heading, `{{section:...}}` line and marker line as pulled and in
+  its order; `push` rejects a file that moves or edits one, except:
+  - A table may be rewritten whole, with more or fewer rows and columns: it
+    stays a pipe table with a `| --- |` separator and the same number of cells
+    in every row (the `{{row:...}}` markers may be left out). Its marker line's
+    `header_rows=N` (how many rows are header) and `spans=r.c:RxC,...` (merged
+    cells: row.column, 0-based counting the header rows, then rows x columns
+    covered; a merged cell's text sits in its first cell) may change.
+    Changing the column count without new `spans=` drops the merged cells.
+  - Text that belongs in a block of its own: cut it out and put it under a
+    new `{{para:new}}` (or `{{table:new ...}}`, `{{figure:new}}`) line right
+    after the block it came from. `push` gives it an id.
+  - A block may be removed, line and text. `push` refuses it while a part's
+    parameters, pins or CAD data cite the block (or one of its rows).
+  Each changed block is
+  a correction of the workspace's copy: it applies for the workspace at once
+  and, on a datasheet from the public library, is proposed to the library.
+  The PDF next to it is the reference.
 - Conflict markers (`<<<<<<< local` / `=======` / `>>>>>>> server`) after a
-  pull surround one row (or, in a YAML file, the whole file): keep the right
-  side, delete the markers, push.
+  pull surround one row (in `datasheet.md` one block, in a YAML file the whole
+  file): keep the right side, delete the markers, push.
 
 ## Reviewing a part's CAD
 
