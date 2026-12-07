@@ -54,6 +54,7 @@ dsmd feedback "a setting I need"      # tell the datasheets.md team (--kind bug|
 dsmd gui                              # the desktop app (needs datasheets-md-gui)
 dsmd update                           # upgrade to the latest release (--check only asks)
 dsmd confirm <part> [item ...]        # confirm CAD review items or rows; push sends them
+dsmd upstream <part>                  # rows the public part changed that wait for you (--take/--keep k...)
 dsmd help agents                      # the guide for AI agents
 ```
 

@@ -26,8 +26,9 @@ BATCH_PARTS = 20
 SETTINGS_DIR = "settings/"     # every file under it is editable; the server lists them
 MAPPINGS_DIR = "settings/mappings"
 EDITABLE = ("parameters.jsonl", "pins.csv", "cad.yaml")
-MARKDOWN = "datasheet.md"      # one per family datasheet folder (datasheets/<manufacturer>/<pdf name>/)
+MARKDOWN = "datasheet.md"      # one per family folder, and per additional document (<family>/documents/<pdf name>/)
 IMAGES = "images"               # the figures datasheet.md links to, next to it
+DOCUMENTS = "documents"         # a family folder's additional documents
 LIBRARY_DIR = "library"
 
 
@@ -65,14 +66,17 @@ def _download(client, paths, say=_quiet):
 
 
 def _markdown(client, folders, say=_quiet):
-    """Yield (folder, datasheet.md text, {png name: bytes}) for {folder: part uuid} as
-    each arrives: the family's stored document with its figures and every element-id
-    sentinel kept, downloaded through one of its parts, 8 at a time. A datasheet gone
-    since the manifest is left out. Stopping early drops the downloads still queued."""
-    def one(folder, uuid):
+    """Yield (folder, datasheet.md text, {png name: bytes}) for {folder: manifest entry}
+    as each arrives: the family's document (the entry's `document`, else its main one)
+    with its figures and every element-id sentinel kept, downloaded through one of its
+    parts, 8 at a time. A datasheet gone since the manifest is left out. Stopping early
+    drops the downloads still queued."""
+    def one(folder, sheet):
+        params = {"images": "zip", "metadata": "keep", "title": "omit"}
+        if sheet.get("document"):
+            params["document_uuid"] = sheet["document"]
         try:
-            resp = client.get(f"/workspace/components/{uuid}/download-markdown/",
-                              params={"images": "zip", "metadata": "keep", "title": "omit"}, raw=True)
+            resp = client.get(f"/workspace/components/{sheet['part']}/download-markdown/", params=params, raw=True)
         except ApiError as exc:
             if exc.status == 404:
                 return folder, None
@@ -85,7 +89,7 @@ def _markdown(client, folders, say=_quiet):
             return folder, (archive.read(md).decode("utf-8"), images)
     pool = ThreadPoolExecutor(max_workers=8)
     try:
-        futures = {pool.submit(one, folder, uuid) for folder, uuid in folders.items()}
+        futures = {pool.submit(one, folder, sheet) for folder, sheet in folders.items()}
         for done, future in enumerate(as_completed(futures), 1):
             futures.discard(future)                 # let the images go once they are on disk
             folder, got = future.result()
@@ -112,8 +116,11 @@ def _wanted(files):
 
 
 def _datasheets(repo, manifest):
-    """{folder: {etag, part}} the server lists, or {} when dsmd.toml turns markdown off."""
-    return (manifest.get("datasheets") or {}) if repo.config()["markdown"] else {}
+    """{folder: {etag, part, document?}} the server lists -- the families' datasheets and
+    their additional documents -- or {} when dsmd.toml turns markdown off."""
+    if not repo.config()["markdown"]:
+        return {}
+    return {**(manifest.get("datasheets") or {}), **(manifest.get("documents") or {})}
 
 
 def _sheets(repo):
@@ -124,14 +131,19 @@ def _sheets(repo):
 def _sync_pdfs(repo, client, manifest, say=_quiet):
     """Keep each family's PDF in its folder while dsmd.toml says `pdf = true`, else remove the
     ones it kept. The PDFs are read-only copies, never merged. Returns how many it holds."""
-    listed = (manifest.get("pdfs") or {}) if repo.config()["pdf"] else {}
+    listed = {}
+    if repo.config()["pdf"]:
+        listed = {**(manifest.get("pdfs") or {}),
+                  **{folder: {**doc["pdf"], "part": doc["part"], "document": doc["document"]}
+                     for folder, doc in (manifest.get("documents") or {}).items() if doc.get("pdf")}}
     have = repo.state.setdefault("pdfs", {})
     for folder in [f for f, kept in have.items() if listed.get(f, {}).get("name") != kept["name"]]:
         repo.working(f"{folder}/{have.pop(folder)['name']}").unlink(missing_ok=True)
     todo = {f: pdf for f, pdf in listed.items() if have.get(f, {}).get("etag") != pdf["etag"]}
     for done, (folder, pdf) in enumerate(todo.items(), 1):
         try:
-            resp = client.get(f"/workspace/components/{pdf['part']}/download-pdf/", raw=True)
+            resp = client.get(f"/workspace/components/{pdf['part']}/download-pdf/", raw=True,
+                              params={"document_uuid": pdf["document"]} if pdf.get("document") else None)
         except ApiError as exc:
             if exc.status == 404:
                 continue
@@ -187,6 +199,7 @@ def clone(client, workspace_ident, directory, parts=None, say=_quiet):
             raise
         del repo.state["incomplete"]
         repo.state["cursor"] = manifest.get("cursor")
+        _remember_upstream(repo, manifest)
         repo.save()
         error = _try_library(repo, client, say)
     return {"root": str(repo.root), "workspace": workspace, "parts": len(manifest["parts"]), "files": files,
@@ -209,7 +222,7 @@ def _clone_files(repo, client, manifest, say):
         return parts[uuid]["files"].get(name) if uuid else repo.state["settings"].get(name)
     todo = [path for path, (uuid, name, etag) in wanted.items() if recorded(uuid, name) != etag]
     listed, have = _datasheets(repo, manifest), _sheets(repo)
-    sheets = {folder: sheet["part"] for folder, sheet in listed.items() if have.get(folder) != sheet["etag"]}
+    sheets = {folder: sheet for folder, sheet in listed.items() if have.get(folder) != sheet["etag"]}
     say(f"Cloning {repo.state.get('workspace_name')} ({len(manifest['parts'])} parts, {len(todo)} files, "
         f"{len(sheets)} datasheets) into {repo.root}")
     for batch in _download(client, todo, say):
@@ -278,7 +291,7 @@ def fetch(repo, client, say=_quiet):
             repo.write(repo.incoming(wanted[path]), got["content"])
             pending[wanted[path]] = got["etag"]
     sheets, have = _datasheets(repo, manifest), _sheets(repo)
-    changed = {folder: sheet["part"] for folder, sheet in sheets.items() if have.get(folder) != sheet["etag"]}
+    changed = {folder: sheet for folder, sheet in sheets.items() if have.get(folder) != sheet["etag"]}
     pending_sheets = {}
     for folder, text, images in _markdown(client, changed, say):
         repo.write(repo.incoming(f"{folder}/{MARKDOWN}"), text)
@@ -286,13 +299,31 @@ def fetch(repo, client, say=_quiet):
         pending_sheets[folder] = sheets[folder]["etag"]
     repo.write(incoming / "manifest.json", json.dumps({"manifest": manifest, "pending": pending,
                                                        "datasheets": pending_sheets}))
+    _remember_upstream(repo, manifest)
+    repo.save()
     new = [p for p in manifest["parts"] if p["uuid"] not in known]
     gone = _gone(manifest, known)
     moved = [p for p in manifest["parts"] if p["uuid"] in known and known[p["uuid"]]["path"] != p["path"]]
     changed_parts = {key.split("/", 1)[0] for key in pending if "/" in key and not key.startswith("settings/")}
     return {"changed_files": len(pending), "changed_parts": len(changed_parts - {p["uuid"] for p in new}),
             "new_parts": len(new), "removed_parts": len(gone), "moved_parts": len(moved),
-            "changed_datasheets": len(pending_sheets)}
+            "changed_datasheets": len(pending_sheets), "upstream": upstream_notes(repo)}
+
+
+def _remember_upstream(repo, manifest):
+    """The manifest's `upstream` (whole on every answer): the parts whose public part moved,
+    with the rows waiting for a decision. Kept in the state for an offline dsmd status.
+    A server without it leaves nothing to show."""
+    repo.state["upstream"] = manifest.get("upstream") or {}
+
+
+def upstream_notes(repo):
+    """[{uuid, path, public_revision, public_revision_base, from_revision, to_revision, rows}]
+    for the tracked parts the last fetch said have news from their public part."""
+    parts = repo.parts()
+    return sorted(({"uuid": uuid, "path": parts[uuid]["path"], **note}
+                   for uuid, note in (repo.state.get("upstream") or {}).items() if uuid in parts),
+                  key=lambda note: note["path"])
 
 
 def _gone(manifest, known):
@@ -429,7 +460,7 @@ def _pull_datasheets(repo, listed, pending, report):
     have = _sheets(repo)
     for folder, etag in pending.items():
         rel = f"{folder}/{MARKDOWN}"
-        _merge_into(repo, rel, MARKDOWN, repo.read(repo.incoming(rel)), False, report)
+        _merge_into(repo, rel, MARKDOWN, repo.read(repo.incoming(rel)), True, report)
         shutil.rmtree(repo.working(folder) / IMAGES, ignore_errors=True)
         if repo.incoming(f"{folder}/{IMAGES}").is_dir():
             shutil.copytree(repo.incoming(f"{folder}/{IMAGES}"), repo.working(folder) / IMAGES)
@@ -488,7 +519,7 @@ def _file_state(repo, rel, name):
         return None
     if has_conflict(local):
         return "conflicted"
-    return "modified" if name in EDITABLE or name.startswith(SETTINGS_DIR) else "read-only-edited"
+    return "modified" if name in (*EDITABLE, MARKDOWN) or name.startswith(SETTINGS_DIR) else "read-only-edited"
 
 
 def _new_mappings(repo):
@@ -530,9 +561,9 @@ def status(repo):
     untracked = []
     parts_dir = repo.working("parts")
     if parts_dir.is_dir():
-        # parts/<family>/<part>; the family folder's own images/ holds its datasheet's figures
+        # parts/<family>/<part>; the family folder's own images/ and documents/ hold its datasheets
         for family in sorted(p for p in parts_dir.iterdir() if p.is_dir()):
-            for folder in sorted(p for p in family.iterdir() if p.is_dir() and p.name != IMAGES):
+            for folder in sorted(p for p in family.iterdir() if p.is_dir() and p.name not in (IMAGES, DOCUMENTS)):
                 rel = f"parts/{family.name}/{folder.name}"
                 if rel not in tracked:
                     untracked.append(rel)
@@ -540,7 +571,7 @@ def status(repo):
     incomplete, missing = bool(repo.state.get("incomplete")), library_missing(repo)
     return {"workspace": {"id": repo.state["workspace_id"], "name": repo.state.get("workspace_name")},
             "server": repo.state["server"], "parts": parts, "settings": settings, "datasheets": datasheets,
-            "untracked": untracked, "generated_edited": generated,
+            "untracked": untracked, "generated_edited": generated, "upstream": upstream_notes(repo),
             "incomplete": _resume_command(repo) if incomplete else None, "library_missing": missing,
             "nothing_to_push": not (parts or settings or datasheets or generated),
             "clean": not (parts or settings or datasheets or generated or incomplete or missing)}
@@ -593,6 +624,7 @@ def push(repo, client, message, say=_quiet):
     _require_finished(repo)
     report = status(repo)
     blocked = [f["path"] for p in report["parts"] for f in p["files"] if f["state"] in ("read-only-edited", "conflicted")]
+    blocked += [s["path"] for s in report["datasheets"] if s["state"] == "deleted"]
     blocked += [s["path"] for s in report["settings"] + report["datasheets"]
                 if s["state"] in ("read-only-edited", "conflicted")]
     if blocked:
@@ -617,11 +649,15 @@ def push(repo, client, message, say=_quiet):
             settings[path] = {"base_etag": None, "content": repo.read(repo.working(path))}
         elif state == "deleted" and path.startswith(MAPPINGS_DIR + "/"):
             settings[path] = {"base_etag": repo.state["settings"][path], "delete": True}
+    sheets = {s["path"][:-len(MARKDOWN) - 1]: s["path"] for s in report["datasheets"] if s["state"] == "modified"}
+    datasheets = {folder: {"base_etag": _sheets(repo)[folder], "content": repo.read(repo.working(rel))}
+                  for folder, rel in sheets.items()}
     result = {"applied": [], "stale": [], "rejected": []}
-    if not items and not settings:
+    if not items and not settings and not datasheets:
         return result
     cad_changed = False
-    for start in range(0, max(len(items), 1), BATCH_PARTS):
+    # one request when only settings changed; none when only datasheets did (an empty push is a 400)
+    for start in range(0, len(items) or (1 if settings else 0), BATCH_PARTS):
         batch = items[start:start + BATCH_PARTS]
         body = {"message": message, "parts": batch}
         if start == 0 and settings:
@@ -644,6 +680,8 @@ def push(repo, client, message, say=_quiet):
             uuid = outcome["uuid"]
             entry = repo.parts().get(uuid, {"path": uuid, "files": {}})
             line = {"uuid": uuid, "path": entry["path"], "errors": outcome.get("errors") or []}
+            if outcome.get("upstream"):
+                line["upstream"] = outcome["upstream"]
             result.setdefault(outcome["status"], []).append(line)
             if outcome["status"] != "applied":
                 continue
@@ -652,10 +690,63 @@ def push(repo, client, message, say=_quiet):
                 repo.put(f"{entry['path']}/{name}", body["content"])
                 entry["files"][name] = body["etag"]
             cad_changed |= bool({"pins.csv", "cad.yaml"} & set(sent[uuid]["files"]))
+    folders = sorted(datasheets)
+    for start in range(0, len(folders), BATCH_PARTS):      # after the parts: a part edit can rename a folder
+        batch = {folder: datasheets[folder] for folder in folders[start:start + BATCH_PARTS]}
+        response = client.post(f"{SYNC}/push/", {"message": message, "datasheets": batch})
+        for outcome in response.get("datasheets") or []:
+            rel = f"{outcome['path']}/{MARKDOWN}"
+            result.setdefault(outcome["status"], []).append({"path": rel, "errors": outcome.get("errors") or []})
+            if outcome["status"] == "applied":
+                repo.put(rel, outcome["content"])
+                _sheets(repo)[outcome["path"]] = outcome["etag"]
     repo.save()
     if cad_changed:
         build_library(repo, client, say)
     return result
+
+
+# ----- upstream: the public part moved -----------------------------------------------------------
+
+def upstream_show(repo, client, ident):
+    """The part's open update from its public part ({uuid, from_revision, to_revision, rows}) or None."""
+    uuid = repo.resolve(ident)
+    update = client.get(f"/workspace/components/{uuid}/revisions/").get("upstream_update")
+    _note_rows(repo, uuid, update)
+    repo.save()
+    return {"uuid": uuid, "path": repo.parts()[uuid]["path"], "upstream_update": update}
+
+
+def upstream_decide(repo, client, ident, take=(), keep=(), say=_quiet):
+    """Take the public value of rows (`k`) or keep the part's own. Taken rows change the
+    part on the server, so a pull follows."""
+    _require_finished(repo)
+    shown = upstream_show(repo, client, ident)
+    update, uuid = shown["upstream_update"], shown["uuid"]
+    if update is None:
+        raise RepoError(f"{shown['path']} has no update from its public part to decide")
+    offered = [row["k"] for row in update["rows"]]
+    take, keep = (offered if take == "all" else list(take)), (offered if keep == "all" else list(keep))
+    unknown = sorted((set(take) | set(keep)) - set(offered))
+    if unknown:
+        raise RepoError(f"not offered for {shown['path']}: {', '.join(unknown)}; dsmd upstream {ident} lists them")
+    left = client.post(f"/workspace/components/{uuid}/upstream/", {"take": take, "keep": keep}).get("upstream_update")
+    _note_rows(repo, uuid, left)
+    repo.save()
+    out = {**shown, "taken": take, "kept": keep, "upstream_update": left}
+    if take:
+        out["pull"] = pull(repo, client, say=say)
+    return out
+
+
+def _note_rows(repo, uuid, update):
+    """Bring the remembered note of one part up to date with what the server just said."""
+    notes = repo.state.setdefault("upstream", {})
+    if update is None:
+        notes.pop(uuid, None)
+    else:
+        notes[uuid] = {**notes.get(uuid, {}), "from_revision": update["from_revision"],
+                       "to_revision": update["to_revision"], "rows": len(update["rows"])}
 
 
 # ----- log / parts / pdf / open ------------------------------------------------------------------

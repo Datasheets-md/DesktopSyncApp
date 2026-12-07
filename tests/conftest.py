@@ -57,6 +57,8 @@ class FakeServer:
         # A server with component revisions: a cursor, `since`, `deleted`.
         self.incremental = False
         self.changes, self.deletions, self.since_seen = [], [], []
+        # Open updates from the public part: {uuid: {uuid, from_revision, to_revision, rows}}.
+        self.updates, self.decisions = {}, []
 
     def touch(self, uuid):
         self.changes.append(uuid)
@@ -77,9 +79,17 @@ class FakeServer:
                    "settings": {p: etag(t) for p, t in self.settings.items()},
                    "parts": [{"uuid": u, "path": p["path"], "files": {n: etag(t) for n, t in p["files"].items()}}
                              for u, p in self.parts.items()],
-                   "datasheets": {f: {"etag": etag(d["text"]), "part": d["part"]} for f, d in self.datasheets.items()},
+                   "datasheets": {f: {"etag": etag(d["text"]), "part": d["part"]}
+                                  for f, d in self.datasheets.items() if not d.get("document")},
+                   # an additional document carries its own PDF
+                   "documents": {f: {"etag": etag(d["text"]), "part": d["part"], "document": d["document"],
+                                     "pdf": {"name": "note.pdf", "etag": etag(d["text"])}}
+                                 for f, d in self.datasheets.items() if d.get("document")},
                    "pdfs": {f: {"name": d["name"], "etag": etag(d["data"].decode()), "part": d["part"]}
-                            for f, d in self.pdfs.items()}}
+                            for f, d in self.pdfs.items()},
+                   "upstream": {u: {"public_revision": d["to_revision"], "public_revision_base": d["to_revision"],
+                                    "from_revision": d["from_revision"], "to_revision": d["to_revision"],
+                                    "rows": len(d["rows"])} for u, d in self.updates.items()}}
             if not self.incremental:
                 return out
             since = (params or {}).get("since")
@@ -92,8 +102,10 @@ class FakeServer:
                 out["deleted"] = self.deletions[deletions:]
             return out
         if path.endswith("/download-markdown/"):
+            document = params.pop("document_uuid", None)
             assert params == {"images": "zip", "metadata": "keep", "title": "omit"}
-            sheet = next((d for d in self.datasheets.values() if d["part"] == path.split("/")[3]), None)
+            sheet = next((d for d in self.datasheets.values()
+                          if d["part"] == path.split("/")[3] and d.get("document") == document), None)
             if sheet is None:
                 raise ApiError("Component not found.", 404)
             buffer = io.BytesIO()
@@ -102,6 +114,8 @@ class FakeServer:
                 for name, data in sheet["images"].items():
                     archive.writestr(f"images/{name}", data)
             return SimpleNamespace(content=buffer.getvalue())
+        if path.endswith("/download-pdf/") and params:
+            return SimpleNamespace(content=b"%PDF-note-" + params["document_uuid"].encode())
         if path.endswith("/download-pdf/"):
             pdf = next((d for d in self.pdfs.values() if d["part"] == path.split("/")[3]), None)
             if pdf is None:
@@ -114,6 +128,8 @@ class FakeServer:
             return {"components": [], "has_next": False}
         if path == "/workspace/components/cad-export/":
             return {"parts": []}
+        if path.startswith("/workspace/components/") and path.endswith("/revisions/"):
+            return {"upstream_update": self.updates.get(path.split("/")[3])}
         if path == "/workspace/sync/log/":
             return {"entries": [], "next_page": None}
         raise ApiError(f"unexpected GET {path}", 404)
@@ -123,10 +139,21 @@ class FakeServer:
             files = self._files()
             return {"files": {p: {"etag": etag(files[p]), "content": files[p]} for p in body["paths"] if p in files},
                     "missing": [p for p in body["paths"] if p not in files]}
+        if path.startswith("/workspace/components/") and path.endswith("/upstream/"):
+            uuid = path.split("/")[3]
+            self.decisions.append(body)
+            update = self.updates[uuid]
+            update["rows"] = [r for r in update["rows"] if r["k"] not in body["take"] + body["keep"]]
+            if not update["rows"]:
+                del self.updates[uuid]
+            return {"upstream_update": self.updates.get(uuid)}
         if path == "/mcp/feedback/":
             self.feedback.append(body)
             return {"id": 1}
         if path == "/workspace/sync/push/":
+            if not (body.get("parts") or body.get("settings") or body.get("datasheets")):
+                # as main-api: a push carries at least one non-empty batch
+                raise ApiError("parts must be a list, settings and datasheets objects, and at least one non-empty", 400)
             self.pushes.append(body)
             settings = []
             for name, f in (body.get("settings") or {}).items():
@@ -146,8 +173,20 @@ class FakeServer:
                 self.settings[name] = f["content"]
                 settings.append({"path": name, "status": "applied", "errors": [],
                                  "files": {name: {"etag": etag(f["content"]), "content": f["content"]}}})
+            sheets = []
+            for folder, f in (body.get("datasheets") or {}).items():
+                sheet = self.datasheets[folder]
+                if etag(sheet["text"]) != f["base_etag"]:
+                    sheets.append({"path": folder, "status": "stale", "errors": []})
+                elif self.reject:
+                    sheets.append({"path": folder, "status": "rejected", "errors": [
+                        {"file": f"{folder}/datasheet.md", "line": 3, "error": self.reject}]})
+                else:
+                    sheet["text"] = f["content"]
+                    sheets.append({"path": folder, "status": "applied", "errors": [], "etag": etag(f["content"]),
+                                   "content": f["content"]})
             out = []
-            for item in body["parts"]:
+            for item in body.get("parts", []):
                 part = self.parts[item["uuid"]]
                 if any(etag(part["files"][n]) != f["base_etag"] for n, f in item["files"].items()):
                     out.append({"uuid": item["uuid"], "status": "stale", "errors": [], "files": {}})
@@ -156,12 +195,20 @@ class FakeServer:
                     out.append({"uuid": item["uuid"], "status": "rejected", "files": {},
                                 "errors": [{"file": "parameters.jsonl", "line": 2, "error": self.reject}]})
                     continue
+                before = part["files"]["parameters.jsonl"].splitlines()
                 for name, f in item["files"].items():
                     part["files"][name] = f["content"]
+                changed = set(part["files"]["parameters.jsonl"].splitlines()) ^ set(before)
                 out.append({"uuid": item["uuid"], "status": "applied", "errors": [],
                             "files": {f"{part['path']}/{n}": {"etag": etag(t), "content": t}
                                       for n, t in part["files"].items()}})
-            return {"parts": out, "settings": settings}
+                update = self.updates.get(item["uuid"])
+                if update:
+                    out[-1]["upstream"] = {"from_revision": update["from_revision"], "to_revision": update["to_revision"],
+                                           "rows": len(update["rows"]),
+                                           "touched": [r["k"] for r in update["rows"]
+                                                       if any(f'"k":"{r["k"]}"' in line for line in changed)]}
+            return {"parts": out, "settings": settings, "datasheets": sheets}
         raise ApiError(f"unexpected POST {path}", 404)
 
 
