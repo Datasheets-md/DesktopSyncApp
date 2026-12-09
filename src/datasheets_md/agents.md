@@ -139,6 +139,25 @@ the others its dimensions as `min` / `nom` / `max` or `value`, in `unit`.
   lines; until then add a line for one (`{"k": "package:pitch", "section":
   "package_dimensions", "name": "Pitch", "value": 2.0}`) to try it.
 
+Make the drawing read like the datasheet's, dimension by dimension:
+
+- `"shown": false` on a package line leaves that dimension out of the
+  drawings (for one the datasheet does not print); remove it to show it.
+- Your own dimensions are lines of section `package_drawing`:
+  `{"section": "package_drawing", "name": "S1", "role": "reference",
+  "axis": "x", "side": "bottom", "from": "<item> <at>", "to": "<item> <at>"}`
+  -- `item` is a terminal id from `dsmd package --json` (`terminals`),
+  `body` or `origin`; `at` is `min`, `centre` or `max` along the axis;
+  `side` is where its line is drawn (top / bottom for x, left / right for
+  y). Use them for what the datasheet prints that no package line holds, a
+  gap between pads for example. A new one has no `k`; delete the line to
+  delete it. `"shown": false` hides one too.
+- A dimension is `driving` (it places terminals) or `reference` (it
+  measures; `dsmd package` prints and draws what it measures, marked REF).
+  On a package of a package type the package lines drive and yours are
+  references. On a package drawn by hand the driving ones are made in the
+  web package editor; dsmd adds and changes references and can hide any.
+
 Check them visually before you push, without pushing:
 
 1. Edit the package lines.

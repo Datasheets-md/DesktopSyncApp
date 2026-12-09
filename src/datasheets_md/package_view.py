@@ -15,12 +15,14 @@ from .merge import has_conflict
 from .repo import RepoError
 
 SECTION, PREFIX, PATTERN = "package_dimensions", "package:", "pattern"
+DRAWING, DRAWING_PREFIX, USER = "package_drawing", "drawing:", "user:"   # the person's own dimensions
+DRAWING_COLUMNS = ("name", "role", "axis", "side", "from", "to", "value", "repeat")
 PNG = "package.png"
 
 
 # ----- the edits: what the working copy changed in the package lines ------------------------
 
-def _package_rows(text, rel):
+def _package_rows(text, rel, section=SECTION):
     rows = {}
     for number, raw in enumerate((text or "").splitlines(), 1):
         if not raw.strip():
@@ -29,9 +31,42 @@ def _package_rows(text, rel):
             obj = json.loads(raw)
         except ValueError:
             raise RepoError(f"{rel}:{number} is not valid JSON; fix it first") from None
-        if isinstance(obj, dict) and obj.get("section") == SECTION and obj.get("k"):
-            rows[obj["k"]] = obj
+        if isinstance(obj, dict) and obj.get("section") == section and (obj.get("k") or section == DRAWING):
+            rows[obj.get("k") or f"new:{number}"] = obj   # a new drawing dimension has no k yet
     return rows
+
+
+def _shown(row):
+    return row.get("shown", True) is not False
+
+
+def _hidden(package, drawing):
+    """The keys the drawings leave out, as the lines say: package keys, `user:<id>` for one's own."""
+    return {k[len(PREFIX):] for k, row in package.items() if not _shown(row)} | \
+        {USER + k[len(DRAWING_PREFIX):] for k, row in drawing.items() if k.startswith(DRAWING_PREFIX) and not _shown(row)}
+
+
+def _anchor(text):
+    item, _, at = str(text or "").strip().rpartition(" ")
+    return {"item": item, "at": at}
+
+
+def _dimensions(drawing):
+    """The drawing lines as the server's own dimensions: a new line (no k) gets the next free id."""
+    taken = {k[len(DRAWING_PREFIX):] for k in drawing if k.startswith(DRAWING_PREFIX)}
+    out, n = [], 1
+    for k, row in drawing.items():
+        if k.startswith(DRAWING_PREFIX):
+            ident = k[len(DRAWING_PREFIX):]
+        else:
+            while f"u{n}" in taken:
+                n += 1
+            ident = f"u{n}"
+            taken.add(ident)
+        out.append({"id": ident, "letter": row.get("name"), "role": row.get("role") or "reference", "axis": row.get("axis"),
+                    "side": row.get("side"), "a": _anchor(row.get("from")), "b": _anchor(row.get("to")),
+                    "value": row.get("value"), **({"repeat": True} if row.get("repeat") else {})})
+    return out
 
 
 def _value(row):
@@ -41,20 +76,24 @@ def _value(row):
 
 
 def local_edits(repo, uuid):
-    """(package type or None, {housing key: value}) of the package lines edited or added since
-    the pull: what a push would store (main-api push._plan_package). The server refuses a key
-    it does not know, the preview as the push."""
+    """What the working copy changed in the package since the pull, as a push would store it
+    (main-api push._plan_package, _plan_drawing): {pattern: the package type or None, housing:
+    {key: value}, dimensions: the person's own dimensions (a list) or None when no drawing line
+    changed, hidden: the keys left out of the drawings or None when no `shown` changed}. The server
+    refuses what it does not know, the preview as the push."""
     rel = f"{repo.parts()[uuid]['path']}/parameters.jsonl"
     text = repo.read(repo.working(rel))
     if text is None:
         raise RepoError(f"{rel} is missing; run dsmd restore {rel}")
     if has_conflict(text):
         raise RepoError(f"{rel} has conflict markers; resolve them first")
-    base = _package_rows(repo.read(repo.base(rel)), rel)
+    pulled = repo.read(repo.base(rel))
+    base, rows = _package_rows(pulled, rel), _package_rows(text, rel)
+    base_drawing, drawing = _package_rows(pulled, rel, DRAWING), _package_rows(text, rel, DRAWING)
     pattern, housing = None, {}
-    for k, row in _package_rows(text, rel).items():
-        pulled = base.get(k)
-        if pulled is not None and _value(row) == _value(pulled):
+    for k, row in rows.items():
+        before = base.get(k)
+        if before is not None and _value(row) == _value(before):
             continue
         if not k.startswith(PREFIX):
             raise RepoError(f"{rel}: {k} is not a package line (they are package:<key>)")
@@ -64,14 +103,28 @@ def local_edits(repo, uuid):
             pattern = _value(row).strip()
             continue
         housing[k[len(PREFIX):]] = _value(row)
-    return pattern, housing
+    changed = set(drawing) != set(base_drawing) or any(
+        any(row.get(c) != base_drawing[k].get(c) for c in DRAWING_COLUMNS) for k, row in drawing.items() if k in base_drawing)
+    hidden = _hidden(rows, drawing)
+    hidden_changed = hidden != _hidden(base, base_drawing)
+    return {"pattern": pattern, "housing": housing, "dimensions": _dimensions(drawing) if changed else None,
+            "hidden": sorted(hidden) if hidden_changed or changed else None}
 
 
-def preview(client, uuid, pattern=None, housing=None):
-    """The PackageGeometry with the package type `pattern` and `housing` laid over the stored
-    block (neither: as stored)."""
-    body = {"mode": "family", **({"pattern": pattern} if pattern else {}), "housing": housing or {}} \
-        if pattern or housing else {}
+def preview(client, uuid, edits=None):
+    """The PackageGeometry with `edits` (local_edits) laid over the stored block (none: as stored).
+    A change of the package type or values is a family edit; one of the drawing only (the person's
+    own dimensions, what is left out) an annotate edit, which keeps a package drawn by hand as it is."""
+    edits = edits or {}
+    drawing = {**({"constraints": {"dimensions": edits["dimensions"]}} if edits.get("dimensions") is not None else {}),
+               **({"hidden": edits["hidden"]} if edits.get("hidden") is not None else {})}
+    if edits.get("pattern") or edits.get("housing"):
+        body = {"mode": "family", **({"pattern": edits["pattern"]} if edits.get("pattern") else {}),
+                "housing": edits.get("housing") or {}, **drawing}
+    elif drawing:
+        body = {"mode": "annotate", **drawing}
+    else:
+        body = {}
     return client.post(f"/workspace/components/{uuid}/cad/package/preview/", body, timeout=60)
 
 
@@ -108,7 +161,12 @@ def summary(geometry):
     lines.append("dimensions")
     for row in geometry.get("dimensions") or []:
         name = row.get("letter") or row["key"]
-        lines.append(f"  {name:<5} {row['key']:<16} {fact(row.get('value')) or '-':<26} {row.get('state') or ''}")
+        lines.append(f"  {name:<5} {row['key']:<16} {fact(row.get('value')) or '-':<26} {row.get('state') or ''}"
+                     + ("  (hidden)" if row.get("hidden") else ""))
+    for d in geometry.get("user_dimensions") or []:
+        lines.append(f"  {d['letter']:<5} {d['key']:<16} {_num(d['measured']) + ' measured':<26} {d['role']}"
+                     + f"  {d['a']['item']} {d['a']['at']} -> {d['b']['item']} {d['b']['at']} along {d['axis']}"
+                     + ("  (hidden)" if d.get("hidden") else ""))
     for check in geometry.get("checks") or []:
         if check.get("severity") in ("error", "warning"):
             lines.append(f"{check['severity']:<9} {check['message']}")
@@ -120,7 +178,7 @@ def summary(geometry):
 PX_MIN, PX_MAX, VIEW_PX = 40, 160, 300     # px per mm, and the size the largest view aims at
 GAP, LANE, MARGIN = 14, 30, 24             # px: content to the first dimension line, between lines, around a view
 INK, BODY_FILL, METAL, METAL_EDGE = (30, 30, 30), (232, 232, 232), (214, 140, 60), (150, 90, 30)
-TYPED, ASSUMED, FAINT = (25, 95, 210), (140, 140, 140), (110, 110, 110)
+TYPED, ASSUMED, FAINT, OWN = (25, 95, 210), (140, 140, 140), (110, 110, 110), (20, 130, 110)
 VIEWS = ("top", "bottom", "front", "side")
 PLANE = {"top": "xy", "bottom": "xy", "front": "xz", "side": "yz"}
 LEADED = ("gullwing", "jlead", "flat")
@@ -284,7 +342,18 @@ def _label(row):
     else:
         value = fact(value)
     nominal = row.get("nominal")
-    return f"{name} {value}" if value else f"{name} {_num(nominal)}" if nominal is not None else name
+    text = f"{name} {value}" if value else f"{name} {_num(nominal)}" if nominal is not None else name
+    return text + " REF" if row.get("ref") else text
+
+
+def own_rows(geometry):
+    """The person's own dimensions (the geometry's `user_dimensions`) as rows to draw: a driving one
+    with its value, a reference one with what it measures, marked REF."""
+    return [{"key": d["key"], "letter": d["letter"], "value": d["value"] if d["role"] == "driving" else None,
+             "nominal": d["measured"], "state": "typed" if d["role"] == "driving" else "reference",
+             "hidden": d.get("hidden"), "ref": d["role"] != "driving",
+             "spans": [{"axis": d["axis"], "from": d["from"], "to": d["to"], "prefer": ["top"], "side": d["side"]}]}
+            for d in geometry.get("user_dimensions") or []]
 
 
 def render(geometry, path, title=""):
@@ -293,8 +362,8 @@ def render(geometry, path, title=""):
 
     views = {kind: _View(kind, geometry) for kind in VIEWS}
     shapes = {kind: view.shapes() for kind, view in views.items()}
-    for row in geometry.get("dimensions") or []:
-        if row.get("nominal") is None or not row.get("spans"):
+    for row in (geometry.get("dimensions") or []) + own_rows(geometry):
+        if row.get("nominal") is None or not row.get("spans") or row.get("hidden"):
             continue
         span = row["spans"][0]
         kind = _view_for(span, views)
@@ -319,11 +388,11 @@ def render(geometry, path, title=""):
     row_h = [max(cells[a][1] + cells[a][2]["top"] + cells[a][2]["bottom"],
                  cells[b][1] + cells[b][2]["top"] + cells[b][2]["bottom"]) for a, b in (("top", "bottom"), ("front", "side"))]
     notes = [c for c in geometry.get("checks") or [] if c.get("severity") in ("error", "warning")]
-    unplaced = [r for r in geometry.get("dimensions") or []
+    unplaced = [r for r in geometry.get("dimensions") or [] if not r.get("hidden")
                 if r.get("value") is not None and not any(r in [d[0] for d in v.dims[s]] for v in views.values() for s in v.dims)]
     text_lines = (["Also: " + ", ".join(_label(r) for r in unplaced)] if unplaced else []) + \
                  [f"{c['severity'].upper()}: {c['message']}" for c in notes] + \
-                 ["a/b/c = min/nom/max.  Blue: typed by hand (or edited locally).  Grey dashed: assumed, not from the datasheet."]
+                 ["a/b/c = min/nom/max.  Blue: typed by hand (or edited locally).  Green REF: your own dimension, it measures.  Grey dashed: assumed, not from the datasheet."]
     width = int(max(sum(col_w), 640))
     wrapped = []
     for line in text_lines:
@@ -451,7 +520,7 @@ def _draw_dims(draw, view, px, frame, font):
         offsets, _ = _lanes(view, side, font)
         for offset, (row, a, b) in zip(offsets, rows):
             state = row.get("state")
-            color = TYPED if state == "typed" else ASSUMED if state == "assumed" else INK
+            color = TYPED if state == "typed" else ASSUMED if state == "assumed" else OWN if state == "reference" else INK
             line = _dashed if state == "assumed" else (lambda d, p, q, c: d.line([p, q], fill=c, width=1))
             pa, pb = px(a), px(b)
             if side in ("top", "bottom"):
@@ -483,8 +552,9 @@ def draw(repo, client, ident, saved=False, out=None):
     into `out` (default: package.png in the part's folder). Stores nothing on the server."""
     uuid = repo.resolve(ident)
     folder = repo.parts()[uuid]["path"]
-    pattern, edits = (None, {}) if saved else local_edits(repo, uuid)
-    geometry = preview(client, uuid, pattern, edits)
+    local = {} if saved else local_edits(repo, uuid)
+    pattern, edits = local.get("pattern"), local.get("housing") or {}
+    geometry = preview(client, uuid, local)
     if geometry.get("level") == "none":
         raise RepoError(f"{folder}: the server has no package to draw (no package drawing read and no package type)")
     for row in geometry.get("dimensions") or []:
@@ -492,8 +562,10 @@ def draw(repo, client, ident, saved=False, out=None):
             row["state"] = "typed"          # an edit equal to the read value still shows as yours
     path = out or str(repo.working(f"{folder}/{PNG}"))
     render(geometry, path, f"{folder.rsplit('/', 1)[-1]}  ({geometry.get('pattern') or 'no package type'})"
-                           + ("  -- with local edits, not pushed" if edits or pattern else ""))
-    return {"path": folder, "png": path, "pattern": pattern, "edits": edits, "summary": summary(geometry),
+                           + ("  -- with local edits, not pushed" if edits or pattern or local.get("dimensions") is not None
+                              or local.get("hidden") is not None else ""))
+    return {"path": folder, "png": path, "pattern": pattern, "edits": edits, "drawing": local.get("dimensions"),
+            "hidden": local.get("hidden"), "summary": summary(geometry), "user_dimensions": geometry.get("user_dimensions") or [],
             "terminals": [{k: t.get(k) for k in ("number", "pin", "kind", "side", "at", "size", "absent")}
                           for t in geometry.get("terminals") or []],
             "dimensions": [{k: r.get(k) for k in ("key", "letter", "label", "value", "nominal", "state")}
