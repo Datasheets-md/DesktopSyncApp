@@ -85,7 +85,7 @@ top of the CAD data tab:
 | item | what you check | against |
 |---|---|---|
 | `package_type` | the part number comes in this package | the ordering / package table in `datasheet.md` and the `Package / Case` row |
-| `package_dimensions` | the body and lead dimensions the footprint is built from (not editable with dsmd) | the package drawing and the dimension table beside it |
+| `package_dimensions` | the body and lead dimensions the footprint is built from (the `package:<key>` lines; `dsmd package` draws them) | the package drawing and the dimension table beside it |
 | `pin_table` | every pin's number, name and electrical type | the pin table; `pins.csv` |
 | `pin_map` | which pins are on the symbol and which pad each pin is | the pinout figure; `pins.csv` (`on_symbol`), `cad.yaml` (`pad_map`, `pin_map`) |
 | `footprint` | the land pattern | the recommended land pattern; `cad.yaml` `footprint` |
@@ -107,9 +107,8 @@ lists fewer items. To review:
 3. If something is wrong, correct it first, in the file that holds it:
    `pins.csv` for pins, `cad.yaml` for symbol and footprint, the row in
    `parameters.jsonl` for the package type (and `source.element_id` to say
-   where you read it). Package dimensions are not in the files: dsmd cannot
-   change them. When one is wrong or missing, leave `package_dimensions`
-   unchecked and report it (see "Package dimensions" below).
+   where you read it), the `package:<key>` lines of `parameters.jsonl` for
+   the package dimensions (see "Package dimensions" below).
 4. `dsmd confirm <part> pin_table pin_map ...` for each item you checked and
    found right. Confirming `pin_map` also confirms `pin_table`. Never confirm
    an item you did not compare. `--undo` sets an item back before the push,
@@ -123,7 +122,33 @@ A later change to an item's data (a pin renamed, the footprint swapped, a
 dimension corrected) reopens that item: after a pull its line says
 `unchecked` again with a new `version`.
 
-### Package dimensions: what "Incomplete" means
+### Package dimensions
+
+The package lines of `parameters.jsonl` (section `package_dimensions`, `k`
+`package:<key>`, e.g. `package:bodyWidth`) hold the dimensions the footprint
+is built from: `min` / `nom` / `max` or `value`, in `unit`. Edit a line's
+values to correct it; lines cannot be added, and `package:pattern` (the
+package type) is chosen on the web, not in the file.
+
+Check them visually before you push, without pushing:
+
+1. Edit the package lines.
+2. `dsmd package <part>` draws the package with your edits into
+   `package.png` in the part's folder (top, bottom, front and side views,
+   terminals numbered, pin 1 dotted, each dimension with its letter) and
+   prints the same facts as text: terminals with positions, dimensions, and
+   the server's errors and warnings (a pin without a terminal, a lead span
+   inside the body, a terminal count the drawing disagrees with). Nothing is
+   stored on the server; it is a preview.
+3. Compare `package.png` with the datasheet's package drawing
+   (`images/<element_id>.png` or `dsmd pdf <part>`). Repeat 1-2 until they
+   agree. `dsmd package <part> --saved` draws what the server stores now.
+4. `dsmd diff`, show it to the user, `dsmd push -m "..."`: one push.
+
+When the drawing is wrong in a way no dimension fixes (wrong terminal count
+or layout, so the package type is wrong), do not push dimensions to force
+it: report the package type the datasheet shows and the warnings
+`dsmd package` printed; a person changes the type on the web.
 
 "Incomplete" (the web page's Package dimensions filter, and the push's
 `outline_incomplete` refusal when you confirm `package_dimensions`) means
@@ -131,19 +156,17 @@ OUR READER did not extract every dimension the package needs. It does NOT
 mean the datasheet lacks them. Most often the values are printed in a
 dimension table beside the drawing, which the reader missed. "Complete"
 means every dimension has a value, not that the values are right: compare
-each one with the drawing like any other item.
+each one with the drawing like any other item. A dimension the reader
+missed entirely has no line to edit; report it to the user:
 
-dsmd cannot edit package dimensions, and `package_dimensions` cannot be
-confirmed while one is missing. For such a part, report to the user:
-
-- which dimensions are missing or wrong (the symbol as the drawing prints
-  it: `D`, `E`, `b`, `L`, ...);
+- which dimensions are missing (the symbol as the drawing prints it:
+  `D`, `E`, `b`, `L`, ...);
 - for each, the value the datasheet gives (min / nom / max as printed) and
   where (`dsmd pdf <part>` page, or the element id in `datasheet.md`), or
   "not in the datasheet" when you looked and it is not there.
 
-A person types the values on the part's CAD data tab on the web; after the
-next pull, confirm `package_dimensions` if they match the drawing.
+A person types those on the part's CAD data tab on the web; after the next
+pull, confirm `package_dimensions` if they match the drawing.
 
 ## When the public part moves
 
