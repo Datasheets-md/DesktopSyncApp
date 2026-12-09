@@ -536,3 +536,12 @@ def test_part_add_like_adds_part_numbers_to_the_family_and_pulls(repo, server, m
     out = capsys.readouterr().out
     assert "added     SN74HC00D" in out and "conflict  LM358: IN_ANOTHER_FAMILY" in out
     assert cli.main(["-C", str(repo.root), "part", "add", "A", "B"]) == 1, "several part numbers need --like"
+
+
+def test_a_part_number_with_a_space_resolves_by_its_part_yaml(repo):
+    from conftest import PART
+    rel = f"{PATH}/part.yaml"
+    repo.put(rel, repo.read(repo.base(rel)) + "part_number: SN74HC00 N-B6\n")
+    assert repo.resolve("sn74hc00 n-b6") == PART
+    with pytest.raises(RepoError, match="no part matches"):
+        repo.resolve("SN74HC00 N-B7")
