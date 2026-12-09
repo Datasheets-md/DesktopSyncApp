@@ -134,15 +134,3 @@ def test_removed_part_takes_its_drawing_along(repo, server, rel, previews):
     server.delete(uuid)
     sync.pull(repo, server)
     assert not repo.working(PATH).exists()
-
-
-def test_rotate_turns_the_drawing_only(repo, server, rel, previews, capsys, monkeypatch):
-    g = package_view.turned(geometry(), 90)
-    one = next(t for t in g["terminals"] if t["number"] == "1")
-    assert one["at"] == [-0.4, 2.2] and one["side"] == "bottom" and one["size"] == [0.3, 0.5]
-    assert g["body"]["size"] == [3.0, 3.0] and g["dimensions"][0]["spans"][0]["axis"] == "y"
-    assert package_view.turned(geometry(), 360) == geometry()
-    monkeypatch.setattr(cli, "_repo_client", lambda args: (repo, server))
-    assert cli.main(["--json", "-C", str(repo.root), "package", "SN74HC00N", "--rotate", "90"]) == 0
-    done = json.loads(capsys.readouterr().out)
-    assert next(t for t in done["terminals"] if t["number"] == "1")["at"] == [-2.2, -0.4], "the facts stay as stored"

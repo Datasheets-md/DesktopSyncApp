@@ -284,7 +284,7 @@ def cmd_confirm(args, out):
 
 def cmd_package(args, out):
     repo, client = _repo_client(args)
-    done = package_view.draw(repo, client, args.part, saved=args.saved, out=args.out, rotate=args.rotate)
+    done = package_view.draw(repo, client, args.part, saved=args.saved, out=args.out)
     edits = ", ".join([f"pattern={done['pattern']}"] * bool(done["pattern"])
                       + [f"{k}={package_view.fact(v)}" for k, v in done["edits"].items()])
     lines = [f"drawn     {done['png']}",
@@ -442,9 +442,6 @@ def parser():
     cmd.add_argument("part", help="part number, uuid or folder")
     cmd.add_argument("--saved", action="store_true", help="ignore local edits: draw the package as the server stores it")
     cmd.add_argument("--out", metavar="FILE", help="write the PNG here instead")
-    cmd.add_argument("--rotate", type=int, default=0, choices=(0, 90, 180, 270), metavar="DEG",
-                     help="turn the drawing counter-clockwise by 90, 180 or 270 degrees to match the datasheet's; "
-                          "the stored package and footprint keep their orientation")
     add("pdf", cmd_pdf, "print the path of a part's PDF: its family folder's copy, "
                         "or a download into .dsmd/cache when dsmd.toml has pdf = false").add_argument("part")
     add("open", cmd_open, "open a part's web page").add_argument("part")
