@@ -125,10 +125,19 @@ dimension corrected) reopens that item: after a pull its line says
 ### Package dimensions
 
 The package lines of `parameters.jsonl` (section `package_dimensions`, `k`
-`package:<key>`, e.g. `package:bodyWidth`) hold the dimensions the footprint
-is built from: `min` / `nom` / `max` or `value`, in `unit`. Edit a line's
-values to correct it; lines cannot be added, and `package:pattern` (the
-package type) is chosen on the web, not in the file.
+`package:<key>`, e.g. `package:bodyWidth`) hold what the footprint is built
+from: `package:pattern` is the package type (soic, qfn, oscillator, ...),
+the others its dimensions as `min` / `nom` / `max` or `value`, in `unit`.
+
+- Edit a line's values to correct it.
+- A line with `"value": null` is a dimension the package type needs and the
+  datasheet reading lacks: fill it in.
+- A line marked `"unused": true` is a value the drawing gave that this
+  package type does not draw with; changing it changes nothing.
+- Change `package:pattern` when the drawing is another type of package
+  than the one chosen. Its own dimensions follow on the next pull as empty
+  lines; until then add a line for one (`{"k": "package:pitch", "section":
+  "package_dimensions", "name": "Pitch", "value": 2.0}`) to try it.
 
 Check them visually before you push, without pushing:
 
@@ -138,17 +147,17 @@ Check them visually before you push, without pushing:
    terminals numbered, pin 1 dotted, each dimension with its letter) and
    prints the same facts as text: terminals with positions, dimensions, and
    the server's errors and warnings (a pin without a terminal, a lead span
-   inside the body, a terminal count the drawing disagrees with). Nothing is
-   stored on the server; it is a preview.
+   inside the body, a terminal count the drawing disagrees with, a missing
+   dimension). Nothing is stored on the server; it is a preview.
 3. Compare `package.png` with the datasheet's package drawing
-   (`images/<element_id>.png` or `dsmd pdf <part>`). Repeat 1-2 until they
-   agree. `dsmd package <part> --saved` draws what the server stores now.
+   (`images/<element_id>.png` or `dsmd pdf <part>`). Check first whether
+   the datasheet shows the part from the top or from the bottom, and compare
+   it with the matching view of `package.png`: a bottom view is the top view
+   mirrored. The drawing may also come out turned by 90 degrees against the
+   datasheet; that is fine as long as the pin order around the part agrees.
+   Repeat 1-2 until they agree. `dsmd package <part> --saved` draws what the
+   server stores now.
 4. `dsmd diff`, show it to the user, `dsmd push -m "..."`: one push.
-
-When the drawing is wrong in a way no dimension fixes (wrong terminal count
-or layout, so the package type is wrong), do not push dimensions to force
-it: report the package type the datasheet shows and the warnings
-`dsmd package` printed; a person changes the type on the web.
 
 "Incomplete" (the web page's Package dimensions filter, and the push's
 `outline_incomplete` refusal when you confirm `package_dimensions`) means
@@ -156,17 +165,11 @@ OUR READER did not extract every dimension the package needs. It does NOT
 mean the datasheet lacks them. Most often the values are printed in a
 dimension table beside the drawing, which the reader missed. "Complete"
 means every dimension has a value, not that the values are right: compare
-each one with the drawing like any other item. A dimension the reader
-missed entirely has no line to edit; report it to the user:
-
-- which dimensions are missing (the symbol as the drawing prints it:
-  `D`, `E`, `b`, `L`, ...);
-- for each, the value the datasheet gives (min / nom / max as printed) and
-  where (`dsmd pdf <part>` page, or the element id in `datasheet.md`), or
-  "not in the datasheet" when you looked and it is not there.
-
-A person types those on the part's CAD data tab on the web; after the next
-pull, confirm `package_dimensions` if they match the drawing.
+each one with the drawing like any other item. The missing ones are the
+empty lines: fill in each from the datasheet, check with `dsmd package`,
+then push. When the datasheet does not give one, leave it empty and tell the
+user which (the symbol as the drawing prints it: `D`, `E`, `b`, `L`, ...)
+and where you looked.
 
 ## When the public part moves
 
