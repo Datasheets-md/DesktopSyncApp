@@ -219,7 +219,7 @@ class Window(QWidget):
         self.check_update()
 
     def check_update(self):
-        """Ask (at most once a day, cached with the CLI's check) whether a newer release exists;
+        """Ask (at most once an hour, cached with the CLI's check) whether a newer release exists;
         runs after every job, in its own thread, so it never holds up a button."""
         if self.checker and self.checker.isRunning():
             return
