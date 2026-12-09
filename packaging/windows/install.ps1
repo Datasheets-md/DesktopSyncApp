@@ -111,8 +111,8 @@ function Find-OtherInstalls {
         $dir = Split-Path $cmd.Source
         if ($dir -eq $BinDir -or $toolBins -contains $dir) { continue }
         $version = try { (& $cmd.Source --version 2>$null) -join ' ' } catch { '' }
-        $py = Find-PipPython $dir
-        if ($py) {
+        $py = @(Find-PipPython $dir)     # PowerShell unrolls a one-element array on return
+        if ($py.Count) {
             $found += [pscustomobject]@{ What = "$version ($($cmd.Source))"; How = 'pip'; Exe = $py[0];
                 Args = @($py | Select-Object -Skip 1) + @('-m', 'pip', 'uninstall', '-y') + $Packages }
         } else {
