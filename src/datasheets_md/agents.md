@@ -259,6 +259,11 @@ number the public catalogue lacks is added to the public family too, unless
 `--private`. Use full part numbers as the datasheet's ordering information
 writes them. `dsmd part add <PN>` alone copies a part of the public catalogue.
 
+A part's part number (the `Part Number` row) cannot be changed; the push
+refuses it. When a part carries a wrong part number, add the right one
+with `dsmd part add <right PN> --like <part>`, then remove the wrong part
+with `dsmd part rm <part>`, and tell the user.
+
 ## Updates
 
 When a command ends with `dsmd <version> is available ... run: dsmd update`
