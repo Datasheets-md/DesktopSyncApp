@@ -41,8 +41,9 @@ def _value(row):
 
 
 def local_edits(repo, uuid):
-    """{housing key: value} of the package lines edited since the pull (a push's
-    `type_dimensions`). Raises RepoError for what a push would refuse too."""
+    """(package type or None, {housing key: value}) of the package lines edited or added since
+    the pull: what a push would store (main-api push._plan_package). The server refuses a key
+    it does not know, the preview as the push."""
     rel = f"{repo.parts()[uuid]['path']}/parameters.jsonl"
     text = repo.read(repo.working(rel))
     if text is None:
@@ -50,22 +51,27 @@ def local_edits(repo, uuid):
     if has_conflict(text):
         raise RepoError(f"{rel} has conflict markers; resolve them first")
     base = _package_rows(repo.read(repo.base(rel)), rel)
-    edits = {}
+    pattern, housing = None, {}
     for k, row in _package_rows(text, rel).items():
         pulled = base.get(k)
-        if pulled is None:
-            raise RepoError(f"{rel}: {k} is not a package dimension of this part (lines can be edited, not added)")
-        if _value(row) == _value(pulled):
+        if pulled is not None and _value(row) == _value(pulled):
             continue
+        if not k.startswith(PREFIX):
+            raise RepoError(f"{rel}: {k} is not a package line (they are package:<key>)")
         if k == PREFIX + PATTERN:
-            raise RepoError(f"{rel}: the package type is chosen in the package editor on the web, not in the file")
-        edits[k[len(PREFIX):]] = _value(row)
-    return edits
+            if not isinstance(_value(row), str) or not _value(row).strip():
+                raise RepoError(f"{rel}: {k} names a package type (soic, qfn, oscillator, ...)")
+            pattern = _value(row).strip()
+            continue
+        housing[k[len(PREFIX):]] = _value(row)
+    return pattern, housing
 
 
-def preview(client, uuid, housing):
-    """The PackageGeometry with `housing` typed over the stored block ({} = as stored)."""
-    body = {"mode": "family", "housing": housing} if housing else {}
+def preview(client, uuid, pattern=None, housing=None):
+    """The PackageGeometry with the package type `pattern` and `housing` laid over the stored
+    block (neither: as stored)."""
+    body = {"mode": "family", **({"pattern": pattern} if pattern else {}), "housing": housing or {}} \
+        if pattern or housing else {}
     return client.post(f"/workspace/components/{uuid}/cad/package/preview/", body, timeout=60)
 
 
@@ -477,8 +483,8 @@ def draw(repo, client, ident, saved=False, out=None):
     into `out` (default: package.png in the part's folder). Stores nothing on the server."""
     uuid = repo.resolve(ident)
     folder = repo.parts()[uuid]["path"]
-    edits = {} if saved else local_edits(repo, uuid)
-    geometry = preview(client, uuid, edits)
+    pattern, edits = (None, {}) if saved else local_edits(repo, uuid)
+    geometry = preview(client, uuid, pattern, edits)
     if geometry.get("level") == "none":
         raise RepoError(f"{folder}: the server has no package to draw (no package drawing read and no package type)")
     for row in geometry.get("dimensions") or []:
@@ -486,8 +492,8 @@ def draw(repo, client, ident, saved=False, out=None):
             row["state"] = "typed"          # an edit equal to the read value still shows as yours
     path = out or str(repo.working(f"{folder}/{PNG}"))
     render(geometry, path, f"{folder.rsplit('/', 1)[-1]}  ({geometry.get('pattern') or 'no package type'})"
-                           + ("  -- with local edits, not pushed" if edits else ""))
-    return {"path": folder, "png": path, "edits": edits, "summary": summary(geometry),
+                           + ("  -- with local edits, not pushed" if edits or pattern else ""))
+    return {"path": folder, "png": path, "pattern": pattern, "edits": edits, "summary": summary(geometry),
             "terminals": [{k: t.get(k) for k in ("number", "pin", "kind", "side", "at", "size", "absent")}
                           for t in geometry.get("terminals") or []],
             "dimensions": [{k: r.get(k) for k in ("key", "letter", "label", "value", "nominal", "state")}

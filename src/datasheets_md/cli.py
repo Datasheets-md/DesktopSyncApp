@@ -285,7 +285,8 @@ def cmd_confirm(args, out):
 def cmd_package(args, out):
     repo, client = _repo_client(args)
     done = package_view.draw(repo, client, args.part, saved=args.saved, out=args.out)
-    edits = ", ".join(f"{k}={package_view.fact(v)}" for k, v in done["edits"].items())
+    edits = ", ".join([f"pattern={done['pattern']}"] * bool(done["pattern"])
+                      + [f"{k}={package_view.fact(v)}" for k, v in done["edits"].items()])
     lines = [f"drawn     {done['png']}",
              f"edits     {edits} (local, not pushed)" if edits else "edits     none; the package as the server stores it"]
     out.result(done, "\n".join(lines + done["summary"]))

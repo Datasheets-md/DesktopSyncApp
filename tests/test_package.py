@@ -95,15 +95,15 @@ def test_local_edits_are_sent_as_the_push_would_store_them(repo, server, rel, pr
     assert previews[-1][1] == {}
 
 
-def test_what_a_push_refuses_the_preview_refuses(repo, server, rel, previews):
-    edit(repo, rel, "pattern", value="soic")
-    with pytest.raises(RepoError, match="package type is chosen"):
+def test_a_package_type_and_an_added_line_go_to_the_preview_as_a_push_sends_them(repo, server, rel, previews):
+    edit(repo, rel, "pattern", value="oscillator")
+    repo.write(repo.working(rel), repo.read(repo.working(rel)) + jsonl(line("pitch", "Pitch", "e", value=2.0)))
+    done = package_view.draw(repo, server, "SN74HC00N")
+    assert previews[-1][1] == {"mode": "family", "pattern": "oscillator", "housing": {"pitch": 2.0}}
+    assert done["pattern"] == "oscillator" and done["edits"] == {"pitch": 2.0}
+    edit(repo, rel, "pattern", value="")
+    with pytest.raises(RepoError, match="names a package type"):
         package_view.draw(repo, server, "SN74HC00N")
-    edit(repo, rel, "pattern", value="sop")
-    repo.write(repo.working(rel), repo.read(repo.working(rel)) + jsonl(line("pitch", "Pitch", value=1.27)))
-    with pytest.raises(RepoError, match="edited, not added"):
-        package_view.draw(repo, server, "SN74HC00N")
-    assert not previews
 
 
 def test_summary_lists_terminals_dimensions_and_open_checks():
@@ -119,6 +119,9 @@ def test_cli_package(repo, server, rel, previews, capsys, monkeypatch):
     assert cli.main(["-C", str(repo.root), "package", "SN74HC00N"]) == 0
     out = capsys.readouterr().out
     assert "package.png" in out and "bodyWidth=2.5 (local, not pushed)" in out
+    edit(repo, rel, "pattern", value="oscillator")
+    assert cli.main(["-C", str(repo.root), "package", "SN74HC00N"]) == 0
+    assert "pattern=oscillator, bodyWidth=2.5" in capsys.readouterr().out
     target = repo.root / "p.png"
     assert cli.main(["--json", "-C", str(repo.root), "package", "SN74HC00N", "--saved", "--out", str(target)]) == 0
     assert json.loads(capsys.readouterr().out)["edits"] == {} and target.is_file()
