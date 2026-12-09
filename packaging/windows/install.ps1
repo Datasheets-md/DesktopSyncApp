@@ -202,9 +202,9 @@ function Install-Dsmd {
         Write-Host "Replacing $($t.Name) $($t.Version)"
         Invoke-Uv tool uninstall $t.Name
     }
+    Set-UserPath     # first, or uv warns that bin is not on the PATH
     Write-Host "Installing $Package (latest) with Python $Python"
     Invoke-Uv tool install --upgrade --force --python $Python $Package
-    Set-UserPath
     Set-Shortcut
     $version = & (Join-Path $BinDir 'dsmd.exe') --version
     if ($LASTEXITCODE) { throw "dsmd did not start after the install (exit $LASTEXITCODE)" }
