@@ -4,7 +4,7 @@
 different rows never conflict, two different edits to the same row conflict
 on that row only. `datasheet.md` merges by block (the text from one
 `{{para|table|figure:<id>}}` line to the next), so edits of different blocks
-never conflict. The YAML files (cad.yaml, settings/*.yaml) merge key by key,
+never conflict. The YAML files (cad.yaml, family.yaml, settings/*.yaml) merge key by key,
 recursing into mappings, so edits under different keys never conflict; any
 clash there falls back to a whole-file conflict. Everything else merges as a
 whole file. A conflict is written inline:
@@ -227,7 +227,7 @@ def merge_markdown(base, local, server):
 
 
 MERGERS = {"parameters.jsonl": merge_jsonl, "pins.csv": merge_csv, "cad.yaml": merge_yaml,
-           "datasheet.md": merge_markdown}
+           "family.yaml": merge_yaml, "datasheet.md": merge_markdown}
 
 
 def merge(name, base, local, server):
