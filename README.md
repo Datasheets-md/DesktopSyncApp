@@ -9,6 +9,17 @@ pip install datasheets-md             # the dsmd CLI
 pip install datasheets-md-gui         # CLI + the dBsync desktop app (adds PySide6 to an existing install)
 ```
 
+On Windows, without Python: download `dsmd-setup.exe`, or in PowerShell
+
+```powershell
+irm https://raw.githubusercontent.com/Datasheets-md/DesktopSyncApp/main/packaging/windows/install.ps1 | iex
+```
+
+Both install the desktop app and the CLI for your user (the setup offers CLI only;
+the script takes `-Cli`) with a private uv and Python in `~\.datasheets-md`, and
+offer to remove any other dsmd install first. Running either again upgrades.
+See `packaging/windows/install.ps1`.
+
 Ubuntu/Debian refuse a system-wide `pip install` ("externally-managed-environment").
 Install into a venv and link the command onto your PATH:
 

@@ -8,7 +8,7 @@ or CI=... turns it off; DSMD_UPDATE_INDEX points both at another index
 
 `update` upgrades the install it runs from, the way it was made: pipx and
 uv tool environments through their own tool (which keeps the original
---pre / index options), a venv or a user install through its own pip. A
+--pre / index options; the Windows installer's private uv for its installs), a venv or a user install through its own pip. A
 Python the OS manages (PEP 668) is refused with the command to use instead.
 """
 import importlib
@@ -122,7 +122,7 @@ def upgrade_command(version):
         pipx = shutil.which("pipx")
         return ([pipx, "upgrade", prefix.name], None) if pipx else (None, f"installed with pipx; run: pipx upgrade {prefix.name}")
     if (prefix / "uv-receipt.toml").exists():
-        uv = shutil.which("uv")
+        uv = _installer_uv(prefix) or shutil.which("uv")
         return ([uv, "tool", "upgrade", prefix.name], None) if uv else (None, f"installed with uv; run: uv tool upgrade {prefix.name}")
     package = _installed_package()
     in_venv = sys.prefix != sys.base_prefix
@@ -137,6 +137,19 @@ def upgrade_command(version):
     if not in_venv and Path(__file__).resolve().is_relative_to(Path(site.getusersitepackages()).resolve()):
         argv.append("--user")
     return argv, None
+
+
+def _installer_uv(prefix):
+    """The Windows installer's private uv for an install it made under ~/.datasheets-md/uv,
+    with its folders set for the upgrade (packaging/windows/install.ps1 uses the same);
+    None for a uv tool install made some other way."""
+    home = user_dir() / "uv"
+    if prefix.parent != home / "tools":
+        return None
+    os.environ.update(UV_TOOL_DIR=str(home / "tools"), UV_TOOL_BIN_DIR=str(user_dir() / "bin"),
+                      UV_PYTHON_INSTALL_DIR=str(home / "python"), UV_CACHE_DIR=str(home / "cache"))
+    exe = home / ("uv.exe" if os.name == "nt" else "uv")
+    return str(exe) if exe.exists() else None
 
 
 def update_to(latest, say):

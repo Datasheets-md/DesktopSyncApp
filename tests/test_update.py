@@ -101,6 +101,22 @@ def test_pipx_and_uv_installs_upgrade_through_their_tool(prefix):
     assert update.upgrade_command("2.1.0") == (["/bin/uv", "tool", "upgrade", "datasheets-md-gui"], None)
 
 
+def test_the_windows_installers_uv_upgrades_its_install(monkeypatch, tmp_path):
+    home = tmp_path / ".datasheets-md"
+    env = home / "uv" / "tools" / "datasheets-md-gui"
+    env.mkdir(parents=True)
+    (env / "uv-receipt.toml").write_text("")
+    uv = home / "uv" / ("uv.exe" if update.os.name == "nt" else "uv")
+    uv.write_text("")
+    monkeypatch.setattr(sys, "prefix", str(env))
+    monkeypatch.setattr(update, "user_dir", lambda: home)
+    for name in ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "UV_PYTHON_INSTALL_DIR", "UV_CACHE_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    assert update.upgrade_command("2.1.0") == ([str(uv), "tool", "upgrade", "datasheets-md-gui"], None)
+    assert update.os.environ["UV_TOOL_DIR"] == str(home / "uv" / "tools")
+    assert update.os.environ["UV_TOOL_BIN_DIR"] == str(home / "bin")
+
+
 def test_a_venv_upgrades_through_its_own_pip(prefix, monkeypatch):
     monkeypatch.setattr(sys, "base_prefix", "/usr")
     monkeypatch.setattr(update, "_installed_package", lambda: "datasheets-md")

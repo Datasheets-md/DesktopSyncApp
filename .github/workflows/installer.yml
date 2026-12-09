@@ -1,0 +1,64 @@
+name: Windows installer
+
+# dsmd-setup.exe installs the latest release from PyPI, so it is rebuilt only when
+# the installer changes, not per release.
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ['packaging/windows/**', '.github/workflows/installer.yml']
+
+jobs:
+  smoke-test:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell      # Windows PowerShell 5.1, what users have
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: A pip install is found and removed, the CLI installed
+        run: |
+          $ErrorActionPreference = 'Continue'      # pip show's "not found" goes to stderr
+          python -m pip install -q datasheets-md
+          & packaging\windows\install.ps1 -Cli -Yes
+          if ($LASTEXITCODE) { throw "install failed" }
+          python -m pip show -q datasheets-md 2>$null
+          if (-not $LASTEXITCODE) { throw "the pip install is still there" }
+          & "$HOME\.datasheets-md\bin\dsmd.exe" --version
+
+      - name: The default (as `irm | iex` runs it) replaces the CLI with the desktop app
+        run: |
+          Get-Content -Raw packaging\windows\install.ps1 | Invoke-Expression
+          if (-not (Test-Path "$HOME\.datasheets-md\bin\dsmd-gui.exe")) { throw "no dsmd-gui.exe" }
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Programs'))\dBsync.lnk")) { throw "no Start menu shortcut" }
+          & "$HOME\.datasheets-md\uv\uv.exe" --version
+          & "$HOME\.datasheets-md\bin\dsmd.exe" update --check
+
+      - name: Uninstall
+        run: |
+          & packaging\windows\install.ps1 -Uninstall
+          if (Test-Path "$HOME\.datasheets-md\bin") { throw "bin is still there" }
+
+  build:
+    needs: smoke-test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build dsmd-setup.exe
+        shell: powershell
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { throw "choco failed" } }
+          & $iscc packaging\windows\dsmd-setup.iss
+          if ($LASTEXITCODE) { throw "ISCC failed" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsmd-setup
+          path: packaging/windows/Output/dsmd-setup.exe

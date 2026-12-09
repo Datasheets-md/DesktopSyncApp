@@ -7,3 +7,4 @@ venv/
 .venv/
 .claude/
 .DS_Store
+packaging/windows/Output/
