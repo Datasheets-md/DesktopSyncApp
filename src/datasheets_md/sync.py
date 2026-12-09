@@ -406,6 +406,8 @@ def pull(repo, client, *, rebuild_library=False, say=_quiet):
     for uuid in _gone(manifest, parts):
         entry = parts.pop(uuid)
         dirty = [n for n in entry["files"] if not _unmodified(repo, f"{entry['path']}/{n}")]
+        if not dirty:                       # dsmd package's drawing goes with the folder
+            repo.working(f"{entry['path']}/package.png").unlink(missing_ok=True)
         for name in entry["files"]:
             repo.remove(f"{entry['path']}/{name}", working=not dirty)
         if dirty:

@@ -48,6 +48,7 @@ dsmd log [PART]                       # server-side history
 dsmd part add SN74HC00N [--manufacturer TI]
 dsmd part rm SN74HC00N
 dsmd pdf SN74HC00N                    # PDF into .dsmd/cache/
+dsmd package SN74HC00N                # draw the package, with your unpushed edits, into its package.png
 dsmd open SN74HC00N                   # the part's web page
 dsmd categories                       # catalogue category ids, for mapping files
 dsmd feedback "a setting I need"      # tell the datasheets.md team (--kind bug|suggestion)
@@ -80,6 +81,7 @@ parts/<family>_<MFR>/         one folder per family, named as the parts browser 
     parameters.jsonl          unified parameters, one row per line  -- editable
     pins.csv                  physical pins, one per line           -- editable
     cad.yaml                  CAD configuration                     -- editable
+    package.png               `dsmd package` drawing (local only, never pushed)
 library/                      generated KiCad library (rebuilt on pull)
   datasheets.sqlite, datasheets.kicad_dbl, datasheets.kicad_sym,
   datasheets.pretty/, sym-lib-table, fp-lib-table

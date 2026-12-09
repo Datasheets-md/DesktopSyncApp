@@ -10,7 +10,7 @@ from importlib import resources
 
 import requests
 
-from . import __version__, auth, sync, update
+from . import __version__, auth, package_view, sync, update
 from .http import ApiError, Client
 from .repo import Repo, RepoError
 
@@ -273,6 +273,15 @@ def cmd_confirm(args, out):
     out.result(done, text)
 
 
+def cmd_package(args, out):
+    repo, client = _repo_client(args)
+    done = package_view.draw(repo, client, args.part, saved=args.saved, out=args.out)
+    edits = ", ".join(f"{k}={package_view.fact(v)}" for k, v in done["edits"].items())
+    lines = [f"drawn     {done['png']}",
+             f"edits     {edits} (local, not pushed)" if edits else "edits     none; the package as the server stores it"]
+    out.result(done, "\n".join(lines + done["summary"]))
+
+
 def cmd_pdf(args, out):
     repo, client = _repo_client(args)
     path = sync.pdf(repo, client, args.part)
@@ -412,6 +421,12 @@ def parser():
     cmd.add_argument("items", nargs="*", help="package_type, package_dimensions, pin_table, pin_map, footprint, symbol, "
                                               "or a parameter row's k")
     cmd.add_argument("--undo", action="store_true", help="set the items back to unchecked")
+    cmd = add("package", cmd_package, "draw a part's package (top, bottom, front, side views with its dimensions) "
+                                      "into package.png in its folder, with the package lines you edited in "
+                                      "parameters.jsonl laid over it; stores nothing on the server")
+    cmd.add_argument("part", help="part number, uuid or folder")
+    cmd.add_argument("--saved", action="store_true", help="ignore local edits: draw the package as the server stores it")
+    cmd.add_argument("--out", metavar="FILE", help="write the PNG here instead")
     add("pdf", cmd_pdf, "print the path of a part's PDF: its family folder's copy, "
                         "or a download into .dsmd/cache when dsmd.toml has pdf = false").add_argument("part")
     add("open", cmd_open, "open a part's web page").add_argument("part")
