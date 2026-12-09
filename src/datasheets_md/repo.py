@@ -202,10 +202,23 @@ class Repo:
                 if u.startswith(ident) or p["path"] == rel or rel.startswith(p["path"] + "/")
                 or p["path"].rsplit("/", 1)[-1].lower() == ident.lower()]
         if not hits:
+            # a part number the folder name spells otherwise ("TSX-3225 26.0000MF10Z-B6" lives in
+            # TSX-3225_26.0000MF10Z-B6/): the one its part.yaml records
+            hits = [u for u, p in parts.items() if (self._part_number(p["path"]) or "").lower() == ident.lower()]
+        if not hits:
             raise RepoError(f"no part matches {ident!r}")
         if len(hits) > 1:
             raise RepoError(f"{ident!r} matches {len(hits)} parts: " + ", ".join(parts[u]["path"] for u in hits))
         return hits[0]
+
+    def _part_number(self, path):
+        """The part number the part's pulled part.yaml records; None without one."""
+        import yaml
+        try:
+            data = yaml.safe_load(self.read(self.base(f"{path}/part.yaml")) or "") or {}
+        except yaml.YAMLError:
+            return None
+        return str(data.get("part_number") or "") if isinstance(data, dict) else None
 
 
 def _alive(pid):
