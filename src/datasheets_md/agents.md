@@ -153,8 +153,10 @@ Check them visually before you push, without pushing:
    (`images/<element_id>.png` or `dsmd pdf <part>`). Check first whether
    the datasheet shows the part from the top or from the bottom, and compare
    it with the matching view of `package.png`: a bottom view is the top view
-   mirrored. The drawing may also come out turned by 90 degrees against the
+   mirrored. The package is always drawn with pin 1 at the top left (the
+   footprint's standard orientation), so it may come out turned against the
    datasheet; that is fine as long as the pin order around the part agrees.
+   Never swap dimensions to turn it.
    Repeat 1-2 until they agree. `dsmd package <part> --saved` draws what the
    server stores now.
 4. `dsmd diff`, show it to the user, `dsmd push -m "..."`: one push.
