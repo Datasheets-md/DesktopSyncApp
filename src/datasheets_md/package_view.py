@@ -287,6 +287,41 @@ def _label(row):
     return f"{name} {value}" if value else f"{name} {_num(nominal)}" if nominal is not None else name
 
 
+_SIDE_TURN = {"right": "top", "top": "left", "left": "bottom", "bottom": "right"}
+_VIEW_TURN = {"front": "side", "side": "front"}
+
+
+def turned(geometry, degrees):
+    """A copy of the geometry turned counter-clockwise (as the top view shows it) by `degrees`,
+    a multiple of 90: for drawing only. The stored package and its footprint keep the generator's
+    orientation (pin 1 top-left); the datasheet may print the part turned against it."""
+    import copy
+    if degrees % 90:
+        raise RepoError("--rotate takes 0, 90, 180 or 270")
+    g = copy.deepcopy(geometry)
+    for _ in range((degrees // 90) % 4):
+        turn = lambda p: [p[1], -p[0], *p[2:]]   # noqa: E731  (x, y) -> (y, -x): a quarter turn, y down
+        if g.get("body"):
+            g["body"]["size"] = g["body"]["size"][::-1]
+        for t in g.get("terminals") or []:
+            t["at"] = turn(t["at"])
+            if t.get("shape") == "polygon" or t.get("rotation"):
+                t["rotation"] = ((t.get("rotation") or 0) + 90) % 360
+            else:
+                t["size"] = t["size"][::-1]
+            t["side"] = _SIDE_TURN.get(t.get("side"), t.get("side"))
+        for mark in g.get("marks") or []:
+            mark["at"] = turn(mark["at"])
+        for row in g.get("dimensions") or []:
+            for span in row.get("spans") or []:
+                span["from"], span["to"] = turn(span["from"]), turn(span["to"])
+                span["axis"] = {"x": "y", "y": "x"}.get(span["axis"], span["axis"])
+                span["prefer"] = [_VIEW_TURN.get(v, v) for v in span.get("prefer") or []]
+                if span.get("side"):
+                    span["side"] = _SIDE_TURN.get(span["side"], span["side"])
+    return g
+
+
 def render(geometry, path, title=""):
     """Draw the geometry's four views, the dimensions on them and the open checks into `path`."""
     from PIL import Image, ImageDraw
@@ -478,9 +513,10 @@ def _draw_dims(draw, view, px, frame, font):
 
 # ----- the command ---------------------------------------------------------------------------------
 
-def draw(repo, client, ident, saved=False, out=None):
+def draw(repo, client, ident, saved=False, out=None, rotate=0):
     """Preview the part's package with the working copy's edits (none with `saved`) and draw it
-    into `out` (default: package.png in the part's folder). Stores nothing on the server."""
+    into `out` (default: package.png in the part's folder), turned by `rotate` degrees for the
+    drawing only. Stores nothing on the server."""
     uuid = repo.resolve(ident)
     folder = repo.parts()[uuid]["path"]
     pattern, edits = (None, {}) if saved else local_edits(repo, uuid)
@@ -491,8 +527,10 @@ def draw(repo, client, ident, saved=False, out=None):
         if row["key"] in edits and row.get("state") == "read":
             row["state"] = "typed"          # an edit equal to the read value still shows as yours
     path = out or str(repo.working(f"{folder}/{PNG}"))
-    render(geometry, path, f"{folder.rsplit('/', 1)[-1]}  ({geometry.get('pattern') or 'no package type'})"
-                           + ("  -- with local edits, not pushed" if edits or pattern else ""))
+    render(turned(geometry, rotate), path,
+           f"{folder.rsplit('/', 1)[-1]}  ({geometry.get('pattern') or 'no package type'})"
+           + (f"  -- drawn turned {rotate % 360} deg, the footprint is not" if rotate % 360 else "")
+           + ("  -- with local edits, not pushed" if edits or pattern else ""))
     return {"path": folder, "png": path, "pattern": pattern, "edits": edits, "summary": summary(geometry),
             "terminals": [{k: t.get(k) for k in ("number", "pin", "kind", "side", "at", "size", "absent")}
                           for t in geometry.get("terminals") or []],
