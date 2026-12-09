@@ -137,7 +137,7 @@ def cmd_status(args, out):
     for part in report["parts"]:
         lines.append(f"{part['path']}/")
         lines += [f"    {f['state']:<18} {f['name']}" for f in part["files"]]
-    lines += [f"{s['state']:<22} {s['path']}" for s in report["settings"] + report["datasheets"]]
+    lines += [f"{s['state']:<22} {s['path']}" for s in report["settings"] + report["datasheets"] + report["families"]]
     lines += [f"generated, will be overwritten: {p}" for p in report["generated_edited"]]
     lines += [f"untracked, ignored: {p}/" for p in report["untracked"]]
     lines += [_upstream_line(n) for n in report["upstream"]]
@@ -190,6 +190,10 @@ def cmd_push(args, out):
     lines += [f"stale     {r['path']}: changed on the server; run dsmd pull, then push again" for r in result["stale"]]
     for r in result["rejected"]:
         lines += [f"rejected  {_where(r['path'], e)}: {e['error']}" for e in r["errors"]] or [f"rejected  {r['path']}"]
+    if result.get("pull"):
+        pulled = result["pull"]
+        lines.append(f"pulled    {pulled['new_parts']} new parts (rows added to ordering.csv)")
+        lines += [f"warning   {w}" for w in pulled["warnings"]]
     out.result(result, "\n".join(lines) or "Nothing to push.")
     return EXIT_PARTIAL if result["stale"] or result["rejected"] else EXIT_OK
 

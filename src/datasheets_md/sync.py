@@ -29,6 +29,7 @@ EDITABLE = ("parameters.jsonl", "pins.csv", "cad.yaml")
 MARKDOWN = "datasheet.md"      # one per family folder, and per additional document (<family>/documents/<pdf name>/)
 IMAGES = "images"               # the figures datasheet.md links to, next to it
 DOCUMENTS = "documents"         # a family folder's additional documents
+FAMILY_FILES = ("family.yaml", "ordering.csv")   # the family folder's own editable files
 LIBRARY_DIR = "library"
 
 
@@ -126,6 +127,33 @@ def _datasheets(repo, manifest):
 def _sheets(repo):
     """{folder: etag} of the datasheets in the working copy."""
     return repo.state.setdefault("datasheets", {})
+
+
+def _family_files(repo):
+    """{folder: {name: etag}} of the family files in the working copy."""
+    return repo.state.setdefault("families", {})
+
+
+def _family_todo(repo, manifest):
+    """{path: etag} of the family files (manifest `families`) the working copy lacks or holds older."""
+    have = _family_files(repo)
+    return {f"{folder}/{name}": etag for folder, names in (manifest.get("families") or {}).items()
+            for name, etag in names.items() if have.get(folder, {}).get(name) != etag}
+
+
+def _drop_family_files(repo, manifest, report):
+    """Family files the server no longer lists; an edited one stays, untracked."""
+    listed, have = manifest.get("families") or {}, _family_files(repo)
+    for folder in list(have):
+        for name in [n for n in have[folder] if n not in listed.get(folder, {})]:
+            rel = f"{folder}/{name}"
+            unmodified = _unmodified(repo, rel)
+            if not unmodified:
+                report["warnings"].append(f"{rel} has local edits; kept, untracked")
+            repo.remove(rel, working=unmodified)
+            del have[folder][name]
+        if not have[folder]:
+            del have[folder]
 
 
 def _sync_pdfs(repo, client, manifest, say=_quiet):
@@ -239,8 +267,16 @@ def _clone_files(repo, client, manifest, say):
         if done % 10 == 0:
             repo.save()
     repo.save()
+    family = _family_files(repo)
+    for batch in _download(client, list(_family_todo(repo, manifest)), say):
+        for path, got in batch.items():
+            repo.put(path, got["content"])
+            folder, name = path.rsplit("/", 1)
+            family.setdefault(folder, {})[name] = got["etag"]
+        repo.save()
     _sync_pdfs(repo, client, manifest, say)
     files = sum(recorded(uuid, name) is not None for uuid, name, _ in wanted.values())
+    files += sum(len(names) for names in family.values())
     return files, sum(folder in have for folder in listed)
 
 
@@ -263,6 +299,7 @@ def _drop_stale(repo, manifest):
     for folder in [f for f in have if f not in sheets]:
         _drop_datasheet(repo, folder, report)
         del have[folder]
+    _drop_family_files(repo, manifest, report)
 
 
 # ----- fetch / pull ----------------------------------------------------------------------
@@ -297,17 +334,23 @@ def fetch(repo, client, say=_quiet):
         repo.write(repo.incoming(f"{folder}/{MARKDOWN}"), text)
         _put_images(repo.incoming(f"{folder}/{IMAGES}"), images)
         pending_sheets[folder] = sheets[folder]["etag"]
+    pending_families = {}
+    for batch in _download(client, list(_family_todo(repo, manifest)), say):
+        for path, got in batch.items():
+            repo.write(repo.incoming(path), got["content"])
+            pending_families[path] = got["etag"]
     repo.write(incoming / "manifest.json", json.dumps({"manifest": manifest, "pending": pending,
-                                                       "datasheets": pending_sheets}))
+                                                       "datasheets": pending_sheets, "families": pending_families}))
     _remember_upstream(repo, manifest)
     repo.save()
     new = [p for p in manifest["parts"] if p["uuid"] not in known]
     gone = _gone(manifest, known)
     moved = [p for p in manifest["parts"] if p["uuid"] in known and known[p["uuid"]]["path"] != p["path"]]
     changed_parts = {key.split("/", 1)[0] for key in pending if "/" in key and not key.startswith("settings/")}
-    return {"changed_files": len(pending), "changed_parts": len(changed_parts - {p["uuid"] for p in new}),
+    return {"changed_files": len(pending) + len(pending_families), "changed_parts": len(changed_parts - {p["uuid"] for p in new}),
             "new_parts": len(new), "removed_parts": len(gone), "moved_parts": len(moved),
-            "changed_datasheets": len(pending_sheets), "upstream": upstream_notes(repo)}
+            "changed_datasheets": len(pending_sheets), "changed_family_files": len(pending_families),
+            "upstream": upstream_notes(repo)}
 
 
 def _remember_upstream(repo, manifest):
@@ -360,7 +403,9 @@ def _unmodified(repo, rel):
 
 
 def pull(repo, client, *, rebuild_library=False, say=_quiet):
-    conflicted = [f["path"] for p in status(repo)["parts"] for f in p["files"] if f["state"] == "conflicted"]
+    report_ = status(repo)
+    conflicted = [f["path"] for p in report_["parts"] for f in p["files"] if f["state"] == "conflicted"]
+    conflicted += [f["path"] for f in report_["families"] if f["state"] == "conflicted"]
     if conflicted:
         raise RepoError("resolve the conflict markers first (or dsmd restore the file):\n  " + "\n  ".join(conflicted))
     summary = fetch(repo, client, say)
@@ -402,6 +447,12 @@ def pull(repo, client, *, rebuild_library=False, say=_quiet):
     for path in dropped:
         _drop_setting(repo, path, report)
     _pull_datasheets(repo, _datasheets(repo, manifest), saved.get("datasheets") or {}, report)
+    family = _family_files(repo)
+    for path, etag in (saved.get("families") or {}).items():
+        folder, name = path.rsplit("/", 1)
+        _merge_into(repo, path, name, repo.read(repo.incoming(path)), True, report)
+        family.setdefault(folder, {})[name] = etag
+    _drop_family_files(repo, manifest, report)
     report["pdfs"] = _sync_pdfs(repo, client, manifest, say)
     for uuid in _gone(manifest, parts):
         entry = parts.pop(uuid)
@@ -521,7 +572,8 @@ def _file_state(repo, rel, name):
         return None
     if has_conflict(local):
         return "conflicted"
-    return "modified" if name in (*EDITABLE, MARKDOWN) or name.startswith(SETTINGS_DIR) else "read-only-edited"
+    return "modified" if name in (*EDITABLE, MARKDOWN, *FAMILY_FILES) or name.startswith(SETTINGS_DIR) \
+        else "read-only-edited"
 
 
 def _new_mappings(repo):
@@ -560,6 +612,13 @@ def status(repo):
             datasheets.append({"path": rel, "state": state})
         if repo.working(rel + ".local").exists():
             datasheets.append({"path": rel + ".local", "state": "saved-local-copy"})
+    families = []
+    for folder in sorted(_family_files(repo)):
+        for name in sorted(_family_files(repo)[folder]):
+            rel = f"{folder}/{name}"
+            state = _file_state(repo, rel, name)
+            if state:
+                families.append({"path": rel, "state": state})
     untracked = []
     parts_dir = repo.working("parts")
     if parts_dir.is_dir():
@@ -573,10 +632,11 @@ def status(repo):
     incomplete, missing = bool(repo.state.get("incomplete")), library_missing(repo)
     return {"workspace": {"id": repo.state["workspace_id"], "name": repo.state.get("workspace_name")},
             "server": repo.state["server"], "parts": parts, "settings": settings, "datasheets": datasheets,
-            "untracked": untracked, "generated_edited": generated, "upstream": upstream_notes(repo),
-            "incomplete": _resume_command(repo) if incomplete else None, "library_missing": missing,
-            "nothing_to_push": not (parts or settings or datasheets or generated),
-            "clean": not (parts or settings or datasheets or generated or incomplete or missing)}
+            "families": families, "untracked": untracked, "generated_edited": generated,
+            "upstream": upstream_notes(repo), "incomplete": _resume_command(repo) if incomplete else None,
+            "library_missing": missing,
+            "nothing_to_push": not (parts or settings or datasheets or families or generated),
+            "clean": not (parts or settings or datasheets or families or generated or incomplete or missing)}
 
 
 def _selected(repo, target):
@@ -584,6 +644,7 @@ def _selected(repo, target):
     paths = [f"{e['path']}/{n}" for e in repo.parts().values() for n in e["files"]]
     paths += list(repo.state.get("settings", {})) + _new_mappings(repo)
     paths += [f"{folder}/{MARKDOWN}" for folder in repo.state.get("datasheets", {})]
+    paths += [f"{folder}/{name}" for folder, names in _family_files(repo).items() for name in names]
     if not target:
         return paths
     rel = os.path.relpath(os.path.abspath(target), repo.root) if os.path.exists(target) else target.rstrip("/")
@@ -629,6 +690,7 @@ def push(repo, client, message, say=_quiet):
     blocked += [s["path"] for s in report["datasheets"] if s["state"] == "deleted"]
     blocked += [s["path"] for s in report["settings"] + report["datasheets"]
                 if s["state"] in ("read-only-edited", "conflicted")]
+    blocked += [f["path"] for f in report["families"] if f["state"] in ("conflicted", "deleted")]
     if blocked:
         raise PushRefused("nothing was pushed; fix these first (dsmd restore <path> for read-only files, "
                           "resolve the conflict markers otherwise):\n  " + "\n  ".join(blocked))
@@ -654,8 +716,14 @@ def push(repo, client, message, say=_quiet):
     sheets = {s["path"][:-len(MARKDOWN) - 1]: s["path"] for s in report["datasheets"] if s["state"] == "modified"}
     datasheets = {folder: {"base_etag": _sheets(repo)[folder], "content": repo.read(repo.working(rel))}
                   for folder, rel in sheets.items()}
+    families = {}
+    for f in report["families"]:
+        if f["state"] == "modified":
+            folder, name = f["path"].rsplit("/", 1)
+            families.setdefault(folder, {"files": {}})["files"][name] = {
+                "base_etag": _family_files(repo)[folder][name], "content": repo.read(repo.working(f["path"]))}
     result = {"applied": [], "stale": [], "rejected": []}
-    if not items and not settings and not datasheets:
+    if not items and not settings and not datasheets and not families:
         return result
     cad_changed = False
     # one request when only settings changed; none when only datasheets did (an empty push is a 400)
@@ -702,8 +770,24 @@ def push(repo, client, message, say=_quiet):
             if outcome["status"] == "applied":
                 repo.put(rel, outcome["content"])
                 _sheets(repo)[outcome["path"]] = outcome["etag"]
+    added_parts = False
+    folders = sorted(families)
+    for start in range(0, len(folders), BATCH_PARTS):      # last, like the datasheets
+        batch = {folder: families[folder] for folder in folders[start:start + BATCH_PARTS]}
+        response = client.post(f"{SYNC}/push/", {"message": message, "families": batch})
+        for outcome in response.get("families") or []:
+            folder = outcome["path"]
+            result.setdefault(outcome["status"], []).append({"path": folder, "errors": outcome.get("errors") or []})
+            if outcome["status"] != "applied":
+                continue
+            for name, file in (outcome.get("files") or {}).items():
+                repo.put(f"{folder}/{name}", file["content"])
+                _family_files(repo).setdefault(folder, {})[name] = file["etag"]
+            added_parts |= "ordering.csv" in batch[folder]["files"]
     repo.save()
-    if cad_changed:
+    if added_parts:                 # a new ordering row is a new part: bring its folder in
+        result["pull"] = pull(repo, client, say=say)
+    elif cad_changed:
         build_library(repo, client, say)
     return result
 

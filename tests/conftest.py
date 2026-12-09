@@ -50,6 +50,9 @@ class FakeServer:
         self.datasheets = {SHEET: {"part": PART, "images": {"ff44.png": b"PNG1"},
                                    "text": "## Page 1\n{{figure:ff44 bbox=0,0,1,1}}\n![Pinout](images/ff44.png)\n"}}
         self.pdfs = {SHEET: {"name": "sn74hc00.pdf", "part": PART, "data": b"%PDF-1"}}
+        # The family folder's own files; a new ordering.csv row becomes a part.
+        self.families = {SHEET: {"family.yaml": "category: Logic\npart_number_schema:\n  segments: []\n",
+                                 "ordering.csv": "Part Number\nSN74HC00N\n"}}
         self.settings = {"settings/mappings/1-default.yaml": "name: default\n", "settings/symbol_style.yaml": "style: {}\n"}
         self.pushes = []
         self.feedback = []
@@ -69,6 +72,7 @@ class FakeServer:
 
     def _files(self):
         out = {p: t for p, t in self.settings.items()}
+        out.update({f"{folder}/{n}": t for folder, files in self.families.items() for n, t in files.items()})
         for part in self.parts.values():
             out.update({f"{part['path']}/{n}": t for n, t in part["files"].items()})
         return out
@@ -87,6 +91,7 @@ class FakeServer:
                                  for f, d in self.datasheets.items() if d.get("document")},
                    "pdfs": {f: {"name": d["name"], "etag": etag(d["data"].decode()), "part": d["part"]}
                             for f, d in self.pdfs.items()},
+                   "families": {f: {n: etag(t) for n, t in files.items()} for f, files in self.families.items()},
                    "upstream": {u: {"public_revision": d["to_revision"], "public_revision_base": d["to_revision"],
                                     "from_revision": d["from_revision"], "to_revision": d["to_revision"],
                                     "rows": len(d["rows"])} for u, d in self.updates.items()}}
@@ -151,7 +156,7 @@ class FakeServer:
             self.feedback.append(body)
             return {"id": 1}
         if path == "/workspace/sync/push/":
-            if not (body.get("parts") or body.get("settings") or body.get("datasheets")):
+            if not (body.get("parts") or body.get("settings") or body.get("datasheets") or body.get("families")):
                 # as main-api: a push carries at least one non-empty batch
                 raise ApiError("parts must be a list, settings and datasheets objects, and at least one non-empty", 400)
             self.pushes.append(body)
@@ -185,6 +190,22 @@ class FakeServer:
                     sheet["text"] = f["content"]
                     sheets.append({"path": folder, "status": "applied", "errors": [], "etag": etag(f["content"]),
                                    "content": f["content"]})
+            families = []
+            for folder, f in (body.get("families") or {}).items():
+                have = self.families[folder]
+                if any(etag(have[n]) != file["base_etag"] for n, file in f["files"].items()):
+                    families.append({"path": folder, "status": "stale", "errors": [], "files": {}})
+                    continue
+                for name, file in f["files"].items():
+                    if name == "ordering.csv":
+                        for pn in file["content"].splitlines()[1:]:
+                            if pn not in have[name].splitlines():
+                                uuid = f"22222222-2222-2222-2222-{len(self.parts):012d}"
+                                self.parts[uuid] = {"path": f"{folder}/{pn}", "files": {
+                                    "part.yaml": f"uuid: {uuid}\n", "parameters.jsonl": "", "pins.csv": "", "cad.yaml": ""}}
+                    have[name] = file["content"]
+                families.append({"path": folder, "status": "applied", "errors": [],
+                                 "files": {n: {"etag": etag(t), "content": t} for n, t in have.items()}})
             out = []
             for item in body.get("parts", []):
                 part = self.parts[item["uuid"]]
@@ -208,7 +229,7 @@ class FakeServer:
                                            "rows": len(update["rows"]),
                                            "touched": [r["k"] for r in update["rows"]
                                                        if any(f'"k":"{r["k"]}"' in line for line in changed)]}
-            return {"parts": out, "settings": settings, "datasheets": sheets}
+            return {"parts": out, "settings": settings, "datasheets": sheets, "families": families}
         raise ApiError(f"unexpected POST {path}", 404)
 
 

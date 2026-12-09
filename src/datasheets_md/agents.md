@@ -15,6 +15,9 @@ shell; add `--json` to any command for machine-readable output.
    - `parts/<family>/datasheet.md` and `parts/<family>/documents/<name>/datasheet.md`
      -- the digitised text of the family's datasheet and of its other documents
      (app notes, errata), to fix what the OCR misread (see below).
+   - `parts/<family>/family.yaml` and `parts/<family>/ordering.csv` -- what belongs
+     to the whole family: its part-number schema and its ordering table (see
+     "The family's files" below).
 
    `parts/<family>/` is one folder per family (`<family name>_<manufacturer>`),
    holding its parts' folders and the family's `datasheet.md`, `images/` and
@@ -249,6 +252,29 @@ the catalogue's names, so check its `active_for` first and tell the user.
 - `reference_designators`: `{category: designator}`.
 - `version` and `reference` are for reading only.
 
+## The family's files
+
+`family.yaml` holds the family's `uuid`, `manufacturer` and `category` (read
+only) and its `part_number_schema`: the `segments` that decode the family's
+part numbers -- each with a `key`, a `label`, how it matches (`match`: `enum`
+with its `values` `{code: meaning}`, `literal` with its `value`, `open`), and,
+when it stands for a parameter, `property: {section, name}`. Edit the
+segments when the datasheet's ordering information decodes a code
+differently or names one the schema lacks. On a part copied from the public
+library the edit applies to the workspace at once and is proposed to the
+public family.
+
+`ordering.csv` is the family's ordering table: one row per part of the family
+in the workspace, one column per schema segment (the literals aside). A
+column whose segment has a `property` shows that parameter of each part, and
+editing its cell sets the parameter; the other columns are decoded from the
+part number, so change them through the schema. Add a row to add that part
+number to the family (see "Adding part numbers"); the push then pulls, which
+brings the new part's folder. A row cannot be removed here (`dsmd part rm`
+removes a part from the workspace). The datasheet's own ordering rows, with
+their citations, stay in each part's `parameters.jsonl`
+(`ordering_information`).
+
 ## Adding part numbers
 
 An orderable part number of a datasheet already in the workspace that has no
@@ -258,6 +284,8 @@ datasheet and starting from its parameters; nothing is digitised. A part
 number the public catalogue lacks is added to the public family too, unless
 `--private`. Use full part numbers as the datasheet's ordering information
 writes them. `dsmd part add <PN>` alone copies a part of the public catalogue.
+A new row in the family's `ordering.csv` does the same as `--like` with a part
+of that family (published as well), and sets the row's parameter cells.
 
 A part's part number (the `Part Number` row) cannot be changed; the push
 refuses it. When a part carries a wrong part number, add the right one
