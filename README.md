@@ -19,7 +19,7 @@ ln -s ~/.venvs/dsmd/bin/dsmd ~/.local/bin/dsmd
 
 or let pipx do both: `pipx install datasheets-md`.
 
-`dsmd` looks for a new release once a day; while one exists, every command ends
+`dsmd` looks for a new release once an hour; while one exists, every command ends
 with a line on stderr saying so (also with `--json` and without a terminal, so
 an agent driving dsmd sees it), and the desktop app shows a bar with an Update
 now button. `dsmd update` upgrades the install the way it was made (pipx, uv
@@ -46,6 +46,7 @@ dsmd push -m "Fix VOH typ from page 5"
 dsmd pull                             # server changes, merged row by row
 dsmd log [PART]                       # server-side history
 dsmd part add SN74HC00N [--manufacturer TI]
+dsmd part add PN2 PN3 --like SN74HC00N   # more part numbers of that datasheet, into its family
 dsmd part rm SN74HC00N
 dsmd pdf SN74HC00N                    # PDF into .dsmd/cache/
 dsmd package SN74HC00N [--rotate 90]  # draw the package, with your unpushed edits, into its package.png

@@ -249,6 +249,16 @@ the catalogue's names, so check its `active_for` first and tell the user.
 - `reference_designators`: `{category: designator}`.
 - `version` and `reference` are for reading only.
 
+## Adding part numbers
+
+An orderable part number of a datasheet already in the workspace that has no
+part of its own (missing from the ordering table): `dsmd part add <PN>...
+--like <part>`. Each becomes a part in that part's family, sharing its
+datasheet and starting from its parameters; nothing is digitised. A part
+number the public catalogue lacks is added to the public family too, unless
+`--private`. Use full part numbers as the datasheet's ordering information
+writes them. `dsmd part add <PN>` alone copies a part of the public catalogue.
+
 ## Updates
 
 When a command ends with `dsmd <version> is available ... run: dsmd update`

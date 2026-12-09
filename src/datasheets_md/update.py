@@ -1,7 +1,7 @@
-"""Newer releases on PyPI: the once-a-day check behind the notice (after every CLI command, and
+"""Newer releases on PyPI: the hourly check behind the notice (after every CLI command, and
 the banner in the desktop app) and `dsmd update` (`dsmd self-update` before 2.4.2).
 
-The notice asks the index at most once a day (cached in the user cache dir),
+The notice asks the index at most once an hour (cached in the user cache dir),
 gives up after two seconds and never fails a command. DSMD_NO_UPDATE_CHECK=1
 or CI=... turns it off; DSMD_UPDATE_INDEX points both at another index
 (https://test.pypi.org for pre-release testing).
@@ -33,7 +33,7 @@ from . import __version__, user_dir
 PACKAGE = "datasheets-md"
 GUI_PACKAGE = "datasheets-md-gui"
 PYPI = "https://pypi.org"
-CHECK_EVERY = 24 * 3600
+CHECK_EVERY = 3600
 
 
 def index_url():
@@ -71,7 +71,7 @@ def _cache_file():
 
 def available():
     """The newer release, or None. A failed check is cached too, so an
-    offline machine pays the two-second timeout once a day, not every command."""
+    offline machine pays the two-second timeout once an hour, not every command."""
     if os.environ.get("DSMD_NO_UPDATE_CHECK") or os.environ.get("CI"):
         return None
     path = _cache_file()

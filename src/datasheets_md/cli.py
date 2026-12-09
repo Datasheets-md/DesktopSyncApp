@@ -240,9 +240,18 @@ def cmd_log(args, out):
 def cmd_part(args, out):
     repo, client = _repo_client(args)
     with repo.lock():
+        if args.part_cmd == "add" and args.like:
+            done = sync.part_add_like(repo, client, args.like, args.part_number, publish=not args.private, say=out.say)
+            lines = [f"added     {row['part_number']}" for row in done.get("created") or []]
+            lines += [f"in family {row['part_number']} (already)" for row in done.get("already_in_family") or []]
+            lines += [f"conflict  {row['part_number']}: {row.get('reason')}" for row in done.get("conflicts") or []]
+            out.result(done, "\n".join(lines) or "Nothing added.")
+            return EXIT_PARTIAL if done.get("conflicts") else EXIT_OK
         if args.part_cmd == "add":
-            done = sync.part_add(repo, client, args.part_number, args.manufacturer, say=out.say)
-            out.result(done, f"Added {args.part_number}")
+            if len(args.part_number) > 1:
+                raise RepoError("one catalogue part at a time; several part numbers of one datasheet take --like <part>")
+            done = sync.part_add(repo, client, args.part_number[0], args.manufacturer, say=out.say)
+            out.result(done, f"Added {args.part_number[0]}")
             return
         uuid = repo.resolve(args.ident)
         path = repo.parts()[uuid]["path"]
@@ -410,9 +419,14 @@ def parser():
     cmd.add_argument("--page", type=int, default=1)
     part = add("part", cmd_part, "add or remove parts in the workspace")
     part_sub = part.add_subparsers(dest="part_cmd", required=True, metavar="<add|rm>")
-    padd = part_sub.add_parser("add", parents=[common], help="add a public catalogue part")
-    padd.add_argument("part_number")
+    padd = part_sub.add_parser("add", parents=[common], help="add a public catalogue part, or with --like more part "
+                                                             "numbers of an existing part's datasheet to its family")
+    padd.add_argument("part_number", nargs="+", help="the part number (with --like: one or more full part numbers)")
     padd.add_argument("--manufacturer")
+    padd.add_argument("--like", metavar="PART", help="add the part numbers to this part's family, as the web's "
+                                                      "Add part numbers: same datasheet, no digitisation, one part slot each")
+    padd.add_argument("--private", action="store_true", help="with --like: do not add part numbers the catalogue "
+                                                             "lacks to the public family")
     prm = part_sub.add_parser("rm", parents=[common], help="remove a part from the workspace")
     prm.add_argument("ident", help="part number, uuid or folder")
     prm.add_argument("--yes", "-y", action="store_true", help="do not ask")

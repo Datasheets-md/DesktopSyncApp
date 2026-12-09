@@ -517,3 +517,22 @@ def test_upstream_lists_then_takes_and_keeps(repo, server, capsys, online):
     assert cli.main(["-C", str(repo.root), "upstream", "SN74HC00N", "--keep-all"]) == 0
     assert "nothing left to decide" in capsys.readouterr().out
     assert server.decisions[-1] == {"take": [], "keep": ["b2"]} and sync.status(Repo.find(repo.root))["upstream"] == []
+
+
+def test_part_add_like_adds_part_numbers_to_the_family_and_pulls(repo, server, monkeypatch, capsys):
+    from conftest import PART
+    sent, post = [], server.post
+
+    def fake(path, body=None, **kw):
+        if path.endswith("/siblings/"):
+            sent.append((path, body))
+            return {"created": [{"part_number": "SN74HC00D", "private_component_uuid": "u2", "public_component_uuid": None}],
+                    "already_in_family": [], "conflicts": [{"part_number": "LM358", "reason": "IN_ANOTHER_FAMILY"}]}
+        return post(path, body, **kw)
+    monkeypatch.setattr(server, "post", fake)
+    monkeypatch.setattr(cli, "_repo_client", lambda args: (repo, server))
+    assert cli.main(["-C", str(repo.root), "part", "add", "SN74HC00D", "LM358", "--like", "SN74HC00N", "--private"]) == 2
+    assert sent == [(f"/workspace/components/{PART}/siblings/", {"part_numbers": ["SN74HC00D", "LM358"], "publish": False})]
+    out = capsys.readouterr().out
+    assert "added     SN74HC00D" in out and "conflict  LM358: IN_ANOTHER_FAMILY" in out
+    assert cli.main(["-C", str(repo.root), "part", "add", "A", "B"]) == 1, "several part numbers need --like"

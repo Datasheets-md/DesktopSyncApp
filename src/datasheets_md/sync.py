@@ -781,6 +781,22 @@ def part_add(repo, client, part_number, manufacturer=None, say=_quiet):
     return {"uuid": uuid, "public_uuid": rows[0]["uuid"], "pull": pull(repo, client, say=say)}
 
 
+def part_add_like(repo, client, like, part_numbers, publish=True, say=_quiet):
+    """More part numbers of `like`'s datasheet as parts of their own in its family (the web's
+    Add part numbers): no digitisation, each starts from `like`'s parameters. With `publish` a
+    part number the catalogue lacks joins the public family too (only the number). Pulls after."""
+    _require_finished(repo)
+    uuid = repo.resolve(like)
+    result = client.post(f"/workspace/components/{uuid}/siblings/", {"part_numbers": list(part_numbers), "publish": publish})
+    created = result.get("created") or []
+    if repo.state.get("sparse"):
+        repo.state["sparse"] += [row["private_component_uuid"] for row in created if row.get("private_component_uuid")]
+        repo.save()
+    for row in created:
+        say(f"Added {row['part_number']} to the family of {repo.parts()[uuid]['path'].rsplit('/', 1)[-1]}")
+    return {**result, "pull": pull(repo, client, say=say) if created else None}
+
+
 def part_rm(repo, client, ident, say=_quiet):
     _require_finished(repo)
     uuid = repo.resolve(ident)
