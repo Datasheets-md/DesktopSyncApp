@@ -159,8 +159,6 @@ Check them visually before you push, without pushing:
    mirrored. The package is always drawn with pin 1 at the top left (the
    footprint's standard orientation), so it may come out turned against the
    datasheet; that is fine as long as the pin order around the part agrees.
-   `dsmd package <part> --rotate 90` (or 180, 270) turns the drawing to
-   match the datasheet's; the stored package and footprint are not turned.
    Never swap dimensions to turn it.
    Repeat 1-2 until they agree. `dsmd package <part> --saved` draws what the
    server stores now.
