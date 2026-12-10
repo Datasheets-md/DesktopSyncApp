@@ -122,7 +122,7 @@ class AltiumServer:
 def test_build_writes_the_library_and_downloads_only_what_changed(tmp_path):
     server = AltiumServer((*CAPS, DIODE))
     out, cache = tmp_path / "library", tmp_path / "cache"
-    result = library.build(server, str(out), kicad=False, altium=True, sqlite=False, cache_dir=str(cache), say=print)
+    result = library.build(server, str(out), formats=("altium",), sqlite=False, cache_dir=str(cache), say=print)
     assert set(result["files"]) == set(library.ALTIUM_FILES)
     assert (result["symbols"], result["footprints"]) == (3, 2)
     assert len(server.downloads) == 6
@@ -130,7 +130,7 @@ def test_build_writes_the_library_and_downloads_only_what_changed(tmp_path):
 
     server.downloads.clear()
     server.parts = server.parts[:2]              # the diode left the workspace
-    library.build(server, str(out), kicad=False, altium=True, sqlite=False, cache_dir=str(cache), say=print)
+    library.build(server, str(out), formats=("altium",), sqlite=False, cache_dir=str(cache), say=print)
     assert server.downloads == [] and (out / "datasheets.PcbLib").read_bytes() != first
     assert sorted(p.name for p in cache.iterdir()) == sorted(f"h-{pn}" for pn in CAPS)
 
@@ -140,18 +140,12 @@ def test_a_server_without_altium_export_is_said(tmp_path):
     for p in server.parts:
         p["files"] = []
     with pytest.raises(library.ApiError, match="no Altium files"):
-        library.build(server, str(tmp_path), kicad=False, altium=True, sqlite=False, say=print)
+        library.build(server, str(tmp_path), formats=("altium",), sqlite=False, say=print)
 
 
 def test_an_altium_workspace_clones_with_the_altium_library(server, tmp_path, monkeypatch):
     monkeypatch.setattr(sync, "_cad_tool", lambda client, workspace: "altium")
     sync.clone(server, "7", tmp_path / "wc")
     repo = Repo.find(tmp_path / "wc")
-    assert (repo.config()["kicad"], repo.config()["altium"]) == (False, True)
-    assert "altium = true" in (repo.root / "dsmd.toml").read_text()
-
-
-def test_turning_a_library_on_makes_the_next_pull_build_it(repo):
-    assert not sync.library_missing(repo)
-    repo.set_config(altium=True)
-    assert sync.library_missing(repo)
+    assert (repo.config()["cad"], sync.library_formats(repo)) == ("workspace", ["altium"])
+    assert repo.state["library_outputs"] == {"cad": ["altium"], "sqlite": True}

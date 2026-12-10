@@ -31,6 +31,7 @@ IMAGES = "images"               # the figures datasheet.md links to, next to it
 DOCUMENTS = "documents"         # a family folder's additional documents
 FAMILY_FILES = ("family.yaml", "ordering.csv")   # the family folder's own editable files
 LIBRARY_DIR = "library"
+CAD_TOOL_NAMES = {"kicad": "KiCad", "altium": "Altium", "concept_hdl": "Allegro / Concept HDL"}
 
 
 def _quiet(*_args, **_kw):
@@ -202,8 +203,8 @@ def resolve_workspace(client, ident):
 
 
 def _cad_tool(client, workspace):
-    """The workspace's CAD tool (`kicad`, `altium`, ...), which picks the library a new
-    clone builds; None when the server does not say."""
+    """The workspace's CAD tool (`kicad`, `altium`, ...), which `cad = "workspace"` in
+    dsmd.toml builds; None when the server does not say."""
     if "cad_tool" in workspace:
         return workspace["cad_tool"]
     try:
@@ -482,6 +483,7 @@ def pull(repo, client, *, rebuild_library=False, say=_quiet):
     repo.save()
     shutil.rmtree(repo.dot / "incoming", ignore_errors=True)
     changed = summary["changed_files"] or summary["new_parts"] or summary["removed_parts"] or dropped
+    _refresh_cad_tool(repo, client, say)
     if changed or rebuild_library or library_missing(repo):
         report["library_error"] = _try_library(repo, client, say)
         if report["library_error"]:
@@ -536,15 +538,40 @@ def _pull_datasheets(repo, listed, pending, report):
         del have[folder]
 
 
+def _refresh_cad_tool(repo, client, say):
+    """Re-read the workspace's CAD tool, so a change made on the web reaches the next pull."""
+    tool = _cad_tool(client, {"id": repo.state["workspace_id"]})
+    if tool and tool != repo.state.get("workspace_cad_tool"):
+        repo.state["workspace_cad_tool"] = tool
+        repo.save()
+        if repo.config()["cad"] == "workspace":
+            say(f"The workspace's CAD tool is now {CAD_TOOL_NAMES.get(tool, tool)}")
+
+
+def library_formats(repo):
+    """The CAD formats library/ builds: dsmd.toml's `cad`, with "workspace" read as the
+    workspace's CAD tool as last seen. A tool dsmd cannot build yet, or none known, is KiCad."""
+    cad = repo.config()["cad"]
+    if cad == "workspace":
+        tool = repo.state.get("workspace_cad_tool")
+        return [tool if tool in library.CAD_FORMATS else "kicad"]
+    picked = {str(name).lower() for name in ([cad] if isinstance(cad, str) else cad)}
+    return [name for name in library.CAD_FORMATS if name in picked]
+
+
 def build_library(repo, client, say=_quiet):
     """`library_pending` stays set until a build finishes, so the next pull tries again."""
-    cfg = repo.config()
+    cfg, formats = repo.config(), library_formats(repo)
+    tool = repo.state.get("workspace_cad_tool")
+    if cfg["cad"] == "workspace" and tool and tool not in library.CAD_FORMATS:
+        say(f"The workspace's CAD tool is {CAD_TOOL_NAMES.get(tool, tool)}, which dsmd cannot build yet; "
+            "building the KiCad library")
     repo.state["library_pending"] = True
     repo.save()
-    result = library.build(client, str(repo.working(LIBRARY_DIR)), kicad=cfg["kicad"], altium=cfg["altium"],
-                           sqlite=cfg["sqlite"], cache_dir=str(repo.dot / "cache" / "altium"), say=say)
+    result = library.build(client, str(repo.working(LIBRARY_DIR)), formats=formats, sqlite=cfg["sqlite"],
+                           cache_dir=str(repo.dot / "cache" / "altium"), say=say)
     repo.state["library"] = result["files"]
-    repo.state["library_outputs"] = {key: cfg[key] for key in library.OUTPUTS}
+    repo.state["library_outputs"] = {"cad": formats, "sqlite": cfg["sqlite"]}
     del repo.state["library_pending"]
     repo.save()
     return result
@@ -562,14 +589,16 @@ def _try_library(repo, client, say):
 def library_missing(repo):
     """library/ should exist and does not, its last build did not finish, or the outputs
     chosen in dsmd.toml are not the ones it holds."""
-    cfg = repo.config()
-    if not (cfg["kicad"] or cfg["altium"] or cfg["sqlite"]):
+    cfg, formats = repo.config(), library_formats(repo)
+    if not (formats or cfg["sqlite"]):
         return False
     folder = repo.working(LIBRARY_DIR)
-    # what the last build made; a library from before Altium was KiCad and SQLite as configured
-    built = repo.state.get("library_outputs") or {"kicad": cfg["kicad"], "altium": False, "sqlite": cfg["sqlite"]}
+    # what the last build made: before 2.9.1 always KiCad; 2.9.1 kept a switch per format
+    built = repo.state.get("library_outputs") or {"cad": ["kicad"], "sqlite": cfg["sqlite"]}
+    if "cad" not in built:
+        built = {"cad": [name for name in library.CAD_FORMATS if built.get(name)], "sqlite": built.get("sqlite")}
     return (bool(repo.state.get("library_pending")) or not folder.is_dir() or not any(folder.iterdir())
-            or any(built.get(key) != cfg[key] for key in library.OUTPUTS))
+            or built["cad"] != formats or bool(built["sqlite"]) != cfg["sqlite"])
 
 
 def _resume_command(repo):

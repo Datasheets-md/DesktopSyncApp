@@ -84,10 +84,11 @@ parts/<family>_<MFR>/         one folder per family, named as the parts browser 
     pins.csv                  physical pins, one per line           -- editable
     cad.yaml                  CAD configuration                     -- editable
     package.png               `dsmd package` drawing (local only, never pushed)
-library/                      generated library (rebuilt on pull; dsmd.toml [library] picks which)
-  datasheets.sqlite, datasheets.kicad_dbl, datasheets.kicad_sym,
-  datasheets.pretty/, sym-lib-table, fp-lib-table      KiCad (kicad = true)
-  datasheets.SchLib, datasheets.PcbLib                  Altium (altium = true)
+library/                      generated library (rebuilt on pull; `cad` in dsmd.toml picks the format)
+  datasheets.sqlite                                     parameters (sqlite = true)
+  datasheets.kicad_dbl, datasheets.kicad_sym,
+  datasheets.pretty/, sym-lib-table, fp-lib-table      KiCad
+  datasheets.SchLib, datasheets.PcbLib                  Altium
 ```
 
 A family's folder name follows its members (`STM32G031x6_STMicroelectronics`
@@ -107,10 +108,15 @@ as a database library (needs the SQLite ODBC driver).
 To use it in Altium Designer, add `library/datasheets.SchLib` and
 `library/datasheets.PcbLib` to your project or to Installed libraries. Each
 component carries the part's parameters and links its footprint by name; the
-footprints embed their 3D models. A clone of a workspace whose CAD tool is
-Altium builds this library instead of the KiCad one; switch with the desktop
-app's checkboxes or `altium` / `kicad` in `dsmd.toml`. A pull downloads only
-the parts whose CAD changed (cached in `.dsmd/cache/altium/`).
+footprints embed their 3D models. A pull downloads only the parts whose CAD
+changed (cached in `.dsmd/cache/altium/`).
+
+Which CAD library is built: `cad = "workspace"` in `dsmd.toml` (the default)
+follows the workspace's CAD tool as set on the web, re-read on every pull, so
+switching the workspace to Altium switches everyone's next pull. Set `"kicad"`,
+`"altium"` or `"none"` to choose for this working copy only (the desktop app's
+CAD library menu), or a list (`["kicad", "altium"]`) for several. A workspace
+tool dsmd cannot build yet (Allegro / Concept HDL) builds KiCad.
 
 ## Develop
 

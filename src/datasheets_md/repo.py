@@ -30,11 +30,11 @@ markdown = true
 pdf = true
 
 [library]
-# Build library/ on pull: the KiCad symbols, footprints and database library,
-# the Altium datasheets.SchLib + datasheets.PcbLib (3D models embedded), and
-# the SQLite parameter database.
-kicad = true
-altium = false
+# The CAD library built in library/ on pull: "workspace" follows the workspace's CAD
+# tool (set on the web), or "kicad", "altium", "none"; a list (["kicad", "altium"])
+# builds several.
+cad = "workspace"
+# The SQLite parameter database (library/datasheets.sqlite).
 sqlite = true
 """
 GITIGNORE = ".dsmd/\n"
@@ -75,9 +75,9 @@ class Repo:
                       "library": {}}
         (repo.root / CONFIG).write_text(DEFAULT_CONFIG)
         (repo.root / ".gitignore").write_text(GITIGNORE)
+        if workspace.get("cad_tool"):
+            repo.state["workspace_cad_tool"] = workspace["cad_tool"]
         repo.save()
-        if workspace.get("cad_tool") == "altium":     # the workspace's CAD tool picks the library
-            repo.set_config(kicad=False, altium=True)
         return repo
 
     @classmethod
@@ -107,16 +107,22 @@ class Repo:
         except (OSError, tomllib.TOMLDecodeError):
             data = {}
         pull, library = data.get("pull", {}), data.get("library", {})
-        return {"markdown": bool(pull.get("markdown", True)), "pdf": bool(pull.get("pdf", True)),
-                "kicad": bool(library.get("kicad", True)), "altium": bool(library.get("altium", False)),
+        cad = library.get("cad")
+        if cad is None:             # before 2.9.2: a kicad and an altium switch
+            picked = [name for name, default in (("kicad", True), ("altium", False)) if library.get(name, default)]
+            cad = "workspace" if picked == ["kicad"] else picked[0] if len(picked) == 1 else picked or "none"
+        return {"markdown": bool(pull.get("markdown", True)), "pdf": bool(pull.get("pdf", True)), "cad": cad,
                 "sqlite": bool(library.get("sqlite", True))}
 
     def set_config(self, **values):
         current = {**self.config(), **values}
         text = DEFAULT_CONFIG
-        for key in ("markdown", "pdf", "kicad", "altium", "sqlite"):
+        for key in ("markdown", "pdf", "sqlite"):
             text = re.sub(rf"^{key} = (true|false)$", f"{key} = {'true' if current[key] else 'false'}", text,
                           flags=re.MULTILINE)
+        cad = current["cad"]
+        value = json.dumps(cad) if isinstance(cad, str) else "[" + ", ".join(json.dumps(c) for c in cad) + "]"
+        text = text.replace('cad = "workspace"', f"cad = {value}")
         (self.root / CONFIG).write_text(text)
 
     @contextmanager

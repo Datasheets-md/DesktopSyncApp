@@ -27,7 +27,7 @@ LIB = "datasheets"
 SQLITE = f"{LIB}.sqlite"
 DBL = f"{LIB}.kicad_dbl"
 ALTIUM_FILES = (f"{LIB}.SchLib", f"{LIB}.PcbLib")
-OUTPUTS = ("kicad", "altium", "sqlite")
+CAD_FORMATS = ("kicad", "altium")       # what build() can make, in build order
 DOWNLOADS = 8
 KEY_COLUMN = "IPN"
 CAD_PAGE = 100
@@ -382,9 +382,25 @@ def _write(path, text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def build(client, out_dir, *, kicad=True, altium=False, sqlite=True, cache_dir=None, say=print):
-    """Regenerate out_dir. Returns {"files": {relpath: sha256}, "components", "tables", "symbols", "footprints"}
-    -- the hashes of the outputs, so `status` can tell when one was edited by hand."""
+def _remove_kicad(out_dir):
+    for name in (DBL, f"{LIB}.kicad_sym", *_lib_tables()):
+        if os.path.exists(os.path.join(out_dir, name)):
+            os.remove(os.path.join(out_dir, name))
+    shutil.rmtree(os.path.join(out_dir, f"{LIB}.pretty"), ignore_errors=True)
+
+
+def build(client, out_dir, *, formats=("kicad",), sqlite=True, cache_dir=None, say=print):
+    """Regenerate out_dir with the CAD `formats` (of CAD_FORMATS) and, with `sqlite`, the
+    parameter database; a format not asked for is removed. Returns {"files": {relpath: sha256},
+    "components", "tables", "symbols", "footprints"} -- the hashes of the outputs, so `status`
+    can tell when one was edited by hand."""
+    kicad, altium = "kicad" in formats, "altium" in formats
+    if not kicad:
+        _remove_kicad(out_dir)
+    if not altium:
+        for name in ALTIUM_FILES:
+            if os.path.exists(os.path.join(out_dir, name)):
+                os.remove(os.path.join(out_dir, name))
     if not (kicad or altium or sqlite):
         return {"files": {}, "components": 0, "tables": 0, "symbols": 0, "footprints": 0}
     os.makedirs(out_dir, exist_ok=True)

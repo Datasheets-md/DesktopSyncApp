@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import open_log
-from .. import APP_NAME, __version__, auth, sync, update, user_dir
+from .. import APP_NAME, __version__, auth, library, sync, update, user_dir
 from ..http import ApiError, Client
 from ..repo import Repo, RepoError
 
@@ -86,8 +86,8 @@ class Window(QWidget):
         browse = QPushButton("Browse...")
         self.open_button = QPushButton("Clone / Open")
         self.toggles = {key: QCheckBox(text) for key, text in
-                        (("markdown", "Markdown datasheets"), ("pdf", "PDF datasheets"), ("kicad", "KiCad library"),
-                         ("altium", "Altium library"), ("sqlite", "SQLite database"))}
+                        (("markdown", "Markdown datasheets"), ("pdf", "PDF datasheets"), ("sqlite", "SQLite database"))}
+        self.cad = QComboBox()           # dsmd.toml's `cad`, as item data
         self.pull_button = QPushButton("Pull")
         self.push_button = QPushButton("Push...")
         self.status_tree = QTreeWidget()
@@ -128,6 +128,7 @@ class Window(QWidget):
         for box in self.toggles.values():
             toggle_row.addWidget(box)
         form.addRow("Pull", toggle_row)
+        form.addRow("CAD library", self.cad)
         actions = QHBoxLayout()
         actions.addWidget(self.pull_button)
         actions.addWidget(self.push_button)
@@ -153,6 +154,7 @@ class Window(QWidget):
         self.update_button.clicked.connect(self.do_update)
         for key, box in self.toggles.items():
             box.toggled.connect(lambda checked, key=key: self.repo and self.repo.set_config(**{key: checked}))
+        self.cad.activated.connect(lambda index: self.repo and self.repo.set_config(cad=self.cad.itemData(index)))
 
         self.refresh_account()
         if self.folder.text() and (Path(self.folder.text()) / ".dsmd").is_dir():
@@ -316,8 +318,27 @@ class Window(QWidget):
             box.blockSignals(True)
             box.setChecked(cfg[key])
             box.blockSignals(False)
+        self.show_cad()
         self.say(f"Working copy {self.repo.root} ({self.repo.state.get('workspace_name')})")
         self.update_buttons()
+
+    def show_cad(self):
+        """The CAD library choice; "Workspace setting" names what the workspace's tool builds."""
+        cad, tool = self.repo.config()["cad"], self.repo.state.get("workspace_cad_tool")
+        named = sync.CAD_TOOL_NAMES.get(tool, tool)
+        if not tool:
+            workspace = "Workspace setting"
+        elif tool in library.CAD_FORMATS:
+            workspace = f"Workspace setting ({named})"
+        else:
+            workspace = f"Workspace setting ({named}: not built yet, KiCad)"
+        items = [(workspace, "workspace"), ("KiCad", "kicad"), ("Altium", "altium"), ("None", "none")]
+        if not isinstance(cad, str):     # a list in dsmd.toml: shown, kept until another choice
+            items.append((" + ".join(sync.CAD_TOOL_NAMES.get(c, c) for c in cad) + " (dsmd.toml)", cad))
+        self.cad.clear()
+        for text, value in items:
+            self.cad.addItem(text, value)
+        self.cad.setCurrentIndex(next((i for i, (_, value) in enumerate(items) if value == cad), 0))
 
     def do_open(self):
         folder = self.folder.text().strip()
@@ -355,6 +376,7 @@ class Window(QWidget):
                 self.say(f"CONFLICT {c['path']} ({c['conflicts']} rows)")
             for w in report["warnings"]:
                 self.say(f"warning {w}")
+            self.show_cad()                 # the pull re-read the workspace's CAD tool
             self.update_buttons()
         self.run(job, done)
 
