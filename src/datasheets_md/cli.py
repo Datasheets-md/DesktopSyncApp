@@ -269,6 +269,13 @@ def cmd_part(args, out):
         out.result(done, f"Removed {path}")
 
 
+def cmd_flag_removal(args, out):
+    repo, client = _repo_client(args)
+    done = sync.flag_removal(repo, client, args.part_number, args.family_of, args.reason)
+    out.result(done, f"Removal of {done['part_number']} suggested to the administrators "
+                     f"({done.get('flags', 1)} flag(s) so far)")
+
+
 def cmd_confirm(args, out):
     repo = Repo.find(args.C or ".")
     with repo.lock():
@@ -434,6 +441,12 @@ def parser():
     prm = part_sub.add_parser("rm", parents=[common], help="remove a part from the workspace")
     prm.add_argument("ident", help="part number, uuid or folder")
     prm.add_argument("--yes", "-y", action="store_true", help="do not ask")
+    cmd = add("flag-removal", cmd_flag_removal, "suggest removing a part number the manufacturer never sold "
+                                                "from the public library; an instance admin decides")
+    cmd.add_argument("part_number", help="the part number (or a workspace part's uuid or folder)")
+    cmd.add_argument("--family-of", metavar="PART", help="a workspace part of its family, when the part number "
+                                                          "has no part of its own in the workspace")
+    cmd.add_argument("-m", "--reason", default="", help="why it should go, for the admin")
     cmd = add("confirm", cmd_confirm, "confirm review items of a part (CAD review items or parameter rows); "
                                       "without items, list its CAD review items")
     cmd.add_argument("part", help="part number, uuid or folder")
