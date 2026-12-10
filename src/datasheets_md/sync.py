@@ -911,6 +911,19 @@ def part_rm(repo, client, ident, say=_quiet):
     return {"uuid": uuid, "pull": pull(repo, client, say=say)}
 
 
+def flag_removal(repo, client, part_number, family_of=None, reason=""):
+    """Suggest removing a part number from the public library, as the web's flag on
+    an ordering row; an instance admin decides. `family_of` names a workspace part
+    of its family when the part number has no part of its own here."""
+    uuid = repo.resolve(family_of or part_number)
+    if not family_of:
+        path = repo.parts()[uuid]["path"]
+        part_number = repo._part_number(path) or path.rsplit("/", 1)[-1]
+    done = client.post(f"/workspace/components/{uuid}/removal-requests/",
+                       {"part_number": part_number, "reason": reason or ""})
+    return {"part_number": part_number, **(done or {})}
+
+
 def pdf(repo, client, ident):
     uuid = repo.resolve(ident)
     family = repo.parts()[uuid]["path"].rsplit("/", 1)[0]

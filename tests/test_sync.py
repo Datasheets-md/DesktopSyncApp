@@ -578,3 +578,21 @@ def test_a_stale_family_file_is_reported(repo, server):
     server.families[SHEET]["family.yaml"] = "category: Logic\npart_number_schema:\n  segments: [x]\n"
     repo.write(repo.working(f"{SHEET}/family.yaml"), "category: Logic\npart_number_schema:\n  segments: [y]\n")
     assert sync.push(repo, server, "late")["stale"] == [{"path": SHEET, "errors": []}]
+
+
+def test_flag_removal_posts_the_part_number_to_its_part_or_a_family_member(repo, server, monkeypatch, capsys):
+    from conftest import PART
+    sent = []
+
+    def fake(path, body=None, **kw):
+        sent.append((path, body))
+        return {"uuid": "r1", "status": "open", "part_number": body["part_number"], "flags": 1}
+    monkeypatch.setattr(server, "post", fake)
+    monkeypatch.setattr(cli, "_repo_client", lambda args: (repo, server))
+    assert cli.main(["-C", str(repo.root), "flag-removal", PART[:8], "-m", "never sold"]) == 0
+    assert cli.main(["-C", str(repo.root), "flag-removal", "SN74HC00X", "--family-of", "SN74HC00N"]) == 0
+    url = f"/workspace/components/{PART}/removal-requests/"
+    assert sent == [(url, {"part_number": "SN74HC00N", "reason": "never sold"}),
+                    (url, {"part_number": "SN74HC00X", "reason": ""})]
+    assert "Removal of SN74HC00X suggested" in capsys.readouterr().out
+    assert cli.main(["-C", str(repo.root), "flag-removal", "SN74HC00X"]) == 1, "no part of its own needs --family-of"

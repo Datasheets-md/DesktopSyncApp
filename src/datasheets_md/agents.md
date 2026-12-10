@@ -309,6 +309,12 @@ refuses it. When a part carries a wrong part number, add the right one
 with `dsmd part add <right PN> --like <part>`, then remove the wrong part
 with `dsmd part rm <part>`, and tell the user.
 
+A part number the manufacturer never sold stays in the public catalogue for
+everyone even after `dsmd part rm`. Suggest removing it there with
+`dsmd flag-removal <PN> -m "<why>"` (`--family-of <part>` when the part number
+has no part of its own in the workspace); an instance admin decides. It needs
+a browser sign-in: a `DSMD_TOKEN` key is refused.
+
 ## Updates
 
 When a command ends with `dsmd <version> is available ... run: dsmd update`
