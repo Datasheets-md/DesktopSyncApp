@@ -65,7 +65,8 @@ def test_a_stopped_clone_keeps_its_files_and_the_same_command_continues(server, 
     down.path, down.asked = None, []
     done = sync.clone(server, "7", folder)
     assert not set(kept) & set(down.asked)                                       # not asked for again
-    assert done["library_error"] is None and done["files"] == len(server.parts[PART]["files"]) + len(server.settings)
+    assert done["library_error"] is None and done["files"] == len(server.parts[PART]["files"]) + len(server.settings) \
+        + sum(len(files) for files in server.families.values())
     repo = Repo.find(folder)
     assert "incomplete" not in repo.state and sync.status(repo)["clean"]
     for name, text in server.parts[PART]["files"].items():

@@ -64,13 +64,15 @@ def rel(repo):
     return rel
 
 
-def edit(repo, rel, key, **values):
+def edit(repo, rel, key, shown=True, **values):
     rows = [json.loads(raw) for raw in repo.read(repo.working(rel)).splitlines()]
     for r in rows:
-        if r["k"] == f"package:{key}":
-            for column in ("value", "min", "nom", "max"):
+        if r.get("k") == f"package:{key}":
+            for column in ("value", "min", "nom", "max", "shown"):
                 r.pop(column, None)
             r.update(values)
+            if not shown:
+                r["shown"] = False
     repo.write(repo.working(rel), jsonl(*rows))
 
 
@@ -134,3 +136,40 @@ def test_removed_part_takes_its_drawing_along(repo, server, rel, previews):
     server.delete(uuid)
     sync.pull(repo, server)
     assert not repo.working(PATH).exists()
+
+
+def test_a_hidden_line_and_an_own_dimension_go_to_the_preview_as_an_annotate_edit(repo, server, rel, previews):
+    edit(repo, rel, "bodyWidth", value=3.0, shown=False)
+    package_view.draw(repo, server, "SN74HC00N")
+    assert previews[-1][1] == {"mode": "annotate", "hidden": ["bodyWidth"]}
+    own = {"section": "package_drawing", "name": "S1", "role": "reference", "axis": "x", "side": "top",
+           "from": "body min", "to": "body max", "review": "unchecked", "source": None}
+    repo.write(repo.working(rel), repo.read(repo.working(rel)) + jsonl(own))
+    package_view.draw(repo, server, "SN74HC00N")
+    body = previews[-1][1]
+    assert body["mode"] == "annotate" and body["hidden"] == ["bodyWidth"]
+    assert body["constraints"]["dimensions"] == [{"id": "u1", "letter": "S1", "role": "reference", "axis": "x", "side": "top",
+                                                  "a": {"item": "body", "at": "min"}, "b": {"item": "body", "at": "max"},
+                                                  "value": None}]
+    edit(repo, rel, "bodyWidth", value=2.5, shown=False)
+    package_view.draw(repo, server, "SN74HC00N")
+    assert previews[-1][1]["mode"] == "family" and previews[-1][1]["housing"] == {"bodyWidth": 2.5}
+    assert previews[-1][1]["constraints"]["dimensions"][0]["letter"] == "S1"
+
+
+def test_own_dimensions_are_drawn_marked_ref_and_hidden_ones_are_not(tmp_path):
+    g = geometry()
+    g["user_dimensions"] = [
+        {"id": "u1", "key": "user:u1", "letter": "S1", "role": "reference", "axis": "x", "side": "top",
+         "a": {"item": "body", "at": "min"}, "b": {"item": "body", "at": "max"},
+         "from": [-1.5, 0, 0], "to": [1.5, 0, 0], "measured": 3.0, "value": 3.0, "hidden": False},
+        {"id": "u2", "key": "user:u2", "letter": "S2", "role": "reference", "axis": "y", "side": "left",
+         "a": {"item": "body", "at": "min"}, "b": {"item": "body", "at": "max"},
+         "from": [0, -1.5, 0], "to": [0, 1.5, 0], "measured": 3.0, "value": 3.0, "hidden": True}]
+    g["dimensions"][1]["hidden"] = True
+    rows = package_view.own_rows(g)
+    assert package_view._label(rows[0]) == "S1 3 REF"
+    package_view.render(g, str(tmp_path / "p.png"), "own")
+    text = "\n".join(package_view.summary(g))
+    assert "S1    user:u1" in text and "reference  body min -> body max along x" in text
+    assert "(hidden)" in text

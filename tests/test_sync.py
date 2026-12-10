@@ -545,3 +545,36 @@ def test_a_part_number_with_a_space_resolves_by_its_part_yaml(repo):
     assert repo.resolve("sn74hc00 n-b6") == PART
     with pytest.raises(RepoError, match="no part matches"):
         repo.resolve("SN74HC00 N-B7")
+
+
+def test_family_files_clone_push_and_pull(repo, server):
+    folder = server.families[SHEET]
+    assert repo.read(repo.working(f"{SHEET}/family.yaml")) == folder["family.yaml"]
+    assert repo.read(repo.working(f"{SHEET}/ordering.csv")) == "Part Number\nSN74HC00N\n"
+    assert sync.status(repo)["clean"]
+
+    schema = folder["family.yaml"].replace("segments: []", "segments:\n  - {key: series}")
+    repo.write(repo.working(f"{SHEET}/family.yaml"), schema)
+    assert sync.status(repo)["families"] == [{"path": f"{SHEET}/family.yaml", "state": "modified"}]
+    assert "+  - {key: series}" in sync.diff(repo)
+    result = sync.push(repo, server, "schema")
+    assert result["applied"] == [{"path": SHEET, "errors": []}] and "pull" not in result
+    assert server.pushes[-1]["families"][SHEET]["files"]["family.yaml"]["content"] == schema
+    assert server.families[SHEET]["family.yaml"] == schema and sync.status(repo)["clean"]
+
+    # A new ordering row is a new part: the push pulls its folder in.
+    repo.write(repo.working(f"{SHEET}/ordering.csv"), "Part Number\nSN74HC00N\nSN74HC00D\n")
+    result = sync.push(repo, server, "add a part number")
+    assert result["pull"]["new_parts"] == 1
+    assert repo.working(f"{SHEET}/SN74HC00D/part.yaml").exists()
+
+    # A server-side change merges in on pull.
+    server.families[SHEET]["ordering.csv"] = "Part Number\nSN74HC00N\nSN74HC00D\nSN74HC00PW\n"
+    assert sync.pull(repo, server)["changed_files"] >= 1
+    assert repo.read(repo.working(f"{SHEET}/ordering.csv")).endswith("SN74HC00PW\n")
+
+
+def test_a_stale_family_file_is_reported(repo, server):
+    server.families[SHEET]["family.yaml"] = "category: Logic\npart_number_schema:\n  segments: [x]\n"
+    repo.write(repo.working(f"{SHEET}/family.yaml"), "category: Logic\npart_number_schema:\n  segments: [y]\n")
+    assert sync.push(repo, server, "late")["stale"] == [{"path": SHEET, "errors": []}]
