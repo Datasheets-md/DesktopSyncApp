@@ -201,6 +201,18 @@ def resolve_workspace(client, ident):
     return hits[0]
 
 
+def _cad_tool(client, workspace):
+    """The workspace's CAD tool (`kicad`, `altium`, ...), which picks the library a new
+    clone builds; None when the server does not say."""
+    if "cad_tool" in workspace:
+        return workspace["cad_tool"]
+    try:
+        return next((w.get("cad_tool") for w in client.get("/workspaces/", workspace=False) or []
+                     if w.get("id") == workspace["id"]), None)
+    except ApiError:
+        return None
+
+
 def clone(client, workspace_ident, directory, parts=None, say=_quiet):
     """Files reach the disk as they arrive and the state records them, so a clone
     that stops keeps its work: the same call on the same folder continues it. The
@@ -210,12 +222,13 @@ def clone(client, workspace_ident, directory, parts=None, say=_quiet):
     workspace = resolve_workspace(client, workspace_ident)
     client.workspace_id = workspace["id"]
     manifest = _manifest(client, parts=parts)
+    tool = _cad_tool(client, workspace)
     workspace = {**manifest["workspace"]}
     repo = Repo.unfinished(directory, client.server, workspace["id"])
     if repo:
         say(f"Continuing the clone in {repo.root}")
     else:
-        repo = Repo.create(directory, client.server, workspace)
+        repo = Repo.create(directory, client.server, {**workspace, "cad_tool": tool})
     with repo.lock():
         repo.state.update(renderer=manifest["renderer"], sparse=parts or None, incomplete=True)
         repo.save()
@@ -528,8 +541,10 @@ def build_library(repo, client, say=_quiet):
     cfg = repo.config()
     repo.state["library_pending"] = True
     repo.save()
-    result = library.build(client, str(repo.working(LIBRARY_DIR)), kicad=cfg["kicad"], sqlite=cfg["sqlite"], say=say)
+    result = library.build(client, str(repo.working(LIBRARY_DIR)), kicad=cfg["kicad"], altium=cfg["altium"],
+                           sqlite=cfg["sqlite"], cache_dir=str(repo.dot / "cache" / "altium"), say=say)
     repo.state["library"] = result["files"]
+    repo.state["library_outputs"] = {key: cfg[key] for key in library.OUTPUTS}
     del repo.state["library_pending"]
     repo.save()
     return result
@@ -545,12 +560,16 @@ def _try_library(repo, client, say):
 
 
 def library_missing(repo):
-    """library/ should exist and does not, or its last build did not finish."""
+    """library/ should exist and does not, its last build did not finish, or the outputs
+    chosen in dsmd.toml are not the ones it holds."""
     cfg = repo.config()
-    if not (cfg["kicad"] or cfg["sqlite"]):
+    if not (cfg["kicad"] or cfg["altium"] or cfg["sqlite"]):
         return False
     folder = repo.working(LIBRARY_DIR)
-    return bool(repo.state.get("library_pending")) or not folder.is_dir() or not any(folder.iterdir())
+    # what the last build made; a library from before Altium was KiCad and SQLite as configured
+    built = repo.state.get("library_outputs") or {"kicad": cfg["kicad"], "altium": False, "sqlite": cfg["sqlite"]}
+    return (bool(repo.state.get("library_pending")) or not folder.is_dir() or not any(folder.iterdir())
+            or any(built.get(key) != cfg[key] for key in library.OUTPUTS))
 
 
 def _resume_command(repo):

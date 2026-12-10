@@ -18,7 +18,7 @@ def test_clone_writes_working_base_state(repo, server):
         assert repo.parts()[PART]["files"][name] == etag(text)
     assert repo.read(repo.working("settings/mappings/1-default.yaml")) == "name: default\n"
     assert (repo.root / ".gitignore").read_text() == ".dsmd/\n"
-    assert repo.config() == {"markdown": True, "pdf": True, "kicad": True, "sqlite": True}
+    assert repo.config() == {"markdown": True, "pdf": True, "kicad": True, "altium": False, "sqlite": True}
     assert repo.working(f"{SHEET}/sn74hc00.pdf").read_bytes() == b"%PDF-1"
     assert (repo.root / "library" / "datasheets.sqlite").exists()
     assert sync.status(repo)["clean"]

@@ -1,22 +1,34 @@
-"""library/: the workspace's KiCad library, regenerated on pull (Spec 27a 3.7).
+"""library/: the workspace's KiCad and Altium libraries, regenerated on pull (Spec 27a 3.7).
 
 A port of dBsync 1.4.0's run_sync without the document mirrors: one SQLite
 database (a table per category), the KiCad database-library descriptor that
 points at it, the merged symbol library, the footprint folder and the project
 lib-tables. Inputs are the same two calls as dBsync (`workspace/components/`
 and `workspace/components/cad-export/`). Everything here is generated.
+
+The Altium library is `datasheets.SchLib` + `datasheets.PcbLib`, joined (`altium.py`)
+from each part's own files, which `cad-export?ecad=altium` links. They are kept in
+a cache by realization, so a pull downloads only the parts whose CAD changed.
 """
 import hashlib
 import json
 import os
 import platform
 import re
+import shutil
 import sqlite3
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
+
+from . import altium
+from .http import ApiError
 
 LIB = "datasheets"
 SQLITE = f"{LIB}.sqlite"
 DBL = f"{LIB}.kicad_dbl"
+ALTIUM_FILES = (f"{LIB}.SchLib", f"{LIB}.PcbLib")
+OUTPUTS = ("kicad", "altium", "sqlite")
+DOWNLOADS = 8
 KEY_COLUMN = "IPN"
 CAD_PAGE = 100
 STANDARD_COLUMNS = ["IPN", "Value", "Description", "Symbols", "Footprints", "Manufacturer", "MPN", "Package",
@@ -53,15 +65,15 @@ def _pick(params, keys):
     return next((p["value"] for p in params if p["key"].strip().lower() in keys), "")
 
 
-def fetch_cad(client, say=print):
+def fetch_cad(client, say=print, ecad="kicad"):
     """Every part's CAD, CAD_PAGE parts per call. A server without paging answers everything at once."""
     parts, page = [], 1
     while True:
-        payload = client.get("/workspace/components/cad-export/", params={"limit": CAD_PAGE, "page": page},
-                             retry_timeouts=False) or {}
+        params = {"limit": CAD_PAGE, "page": page, **({"ecad": ecad} if ecad != "kicad" else {})}
+        payload = client.get("/workspace/components/cad-export/", params=params, retry_timeouts=False) or {}
         parts += payload.get("parts") or []
         if "total_count" in payload:
-            say(f"  library/ CAD {len(parts)}/{payload['total_count']}")
+            say(f"  library/ {'Altium ' if ecad == 'altium' else ''}CAD {len(parts)}/{payload['total_count']}")
         if not payload.get("has_next"):
             return parts
         page += 1
@@ -299,6 +311,70 @@ def _lib_tables():
 
 # ----- build ---------------------------------------------------------------------------------
 
+def _altium_files(client, parts, cache_dir, say):
+    """[(schlib bytes or None, pcblib bytes or None)] per part, from the cache or the server.
+    The cache keeps only what this build used."""
+    wanted = []
+    for part in parts:
+        digest = (part.get("manifest") or {}).get("realization_hash") or ""
+        for entry in part.get("files") or []:
+            if entry["name"].endswith((".SchLib", ".PcbLib")):
+                wanted.append((digest, entry))
+    if not wanted and parts:
+        raise ApiError("the server sent no Altium files; it may not support Altium export yet")
+
+    def path(digest, entry):
+        return os.path.join(cache_dir, digest or "nohash", entry["name"])
+
+    def load(item):
+        target = path(*item)
+        if item[0] and os.path.exists(target):
+            with open(target, "rb") as fh:
+                return fh.read(), False
+        data = client.get(f"{client.server}{item[1]['url']}", raw=True).content
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "wb") as fh:
+            fh.write(data)
+        return data, True
+
+    with ThreadPoolExecutor(DOWNLOADS) as pool:
+        loaded = dict(zip([path(*item) for item in wanted], pool.map(load, wanted)))
+    fresh = sum(new for _, new in loaded.values())
+    say(f"  library/ Altium files: {fresh} downloaded, {len(loaded) - fresh} unchanged")
+    keep = {os.path.dirname(p) for p in loaded}
+    for name in os.listdir(cache_dir) if os.path.isdir(cache_dir) else []:
+        if os.path.join(cache_dir, name) not in keep:
+            shutil.rmtree(os.path.join(cache_dir, name), ignore_errors=True)
+    out = []
+    for part in parts:
+        digest = (part.get("manifest") or {}).get("realization_hash") or ""
+        files = {entry["name"].rsplit(".", 1)[1]: loaded[path(digest, entry)][0] for entry in part.get("files") or []
+                 if entry["name"].endswith((".SchLib", ".PcbLib"))}
+        out.append((files.get("SchLib"), files.get("PcbLib")))
+    return out
+
+
+def build_altium(client, out_dir, cache_dir, say=print):
+    """datasheets.SchLib + datasheets.PcbLib. Returns ({relpath: sha256}, symbols, footprints)."""
+    parts = fetch_cad(client, say, ecad="altium")
+    files = _altium_files(client, parts, cache_dir, say)
+    for name in ALTIUM_FILES:
+        if os.path.exists(os.path.join(out_dir, name)):
+            os.remove(os.path.join(out_dir, name))
+    if not any(sch or pcb for sch, pcb in files):
+        return {}, 0, 0
+    schlib, pcblib, notes = altium.merge(files)
+    for note in notes:
+        say(f"  library/ {note}")
+    hashes = {}
+    for name, data in zip(ALTIUM_FILES, (schlib, pcblib)):
+        if data:
+            with open(os.path.join(out_dir, name), "wb") as fh:
+                fh.write(data)
+            hashes[name] = hashlib.sha256(data).hexdigest()
+    return hashes, sum(1 for sch, _ in files if sch), len(altium.footprint_names(pcblib)) if pcblib else 0
+
+
 def _write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="") as fh:
@@ -306,10 +382,10 @@ def _write(path, text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def build(client, out_dir, *, kicad=True, sqlite=True, say=print):
+def build(client, out_dir, *, kicad=True, altium=False, sqlite=True, cache_dir=None, say=print):
     """Regenerate out_dir. Returns {"files": {relpath: sha256}, "components", "tables", "symbols", "footprints"}
-    -- the hashes of the text outputs, so `status` can tell when one was edited by hand."""
-    if not (kicad or sqlite):
+    -- the hashes of the outputs, so `status` can tell when one was edited by hand."""
+    if not (kicad or altium or sqlite):
         return {"files": {}, "components": 0, "tables": 0, "symbols": 0, "footprints": 0}
     os.makedirs(out_dir, exist_ok=True)
     say("Building library/...")
@@ -335,6 +411,13 @@ def build(client, out_dir, *, kicad=True, sqlite=True, say=print):
         footprints = sum(1 for key in hashes if key.endswith(".kicad_mod"))
         for name, text in _lib_tables().items():
             hashes[name] = _write(os.path.join(out_dir, name), text)
+    if altium:
+        written, altium_symbols, altium_footprints = build_altium(
+            client, out_dir, cache_dir or os.path.join(out_dir, ".altium-cache"), say)
+        hashes.update(written)
+        say(f"library/ Altium: {altium_symbols} symbols in {ALTIUM_FILES[0]}, "
+            f"{altium_footprints} footprints in {ALTIUM_FILES[1]}")
+        symbols, footprints = symbols or altium_symbols, footprints or altium_footprints
     say(f"library/: {len(components)} parts in {len(tables)} tables, {symbols} symbols, {footprints} footprints")
     return {"files": hashes, "components": len(components), "tables": len(tables),
             "symbols": symbols, "footprints": footprints}

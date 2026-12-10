@@ -2,7 +2,7 @@
 
 A git-like working copy of your [datasheets.md](https://datasheets.md) workspace:
 the parts' unified parameters, pin tables and CAD configuration as plain text
-files you can grep, edit and push back, plus the workspace's KiCad library.
+files you can grep, edit and push back, plus the workspace's KiCad or Altium library.
 
 ```bash
 pip install datasheets-md             # the dsmd CLI
@@ -83,9 +83,10 @@ parts/<family>_<MFR>/         one folder per family, named as the parts browser 
     pins.csv                  physical pins, one per line           -- editable
     cad.yaml                  CAD configuration                     -- editable
     package.png               `dsmd package` drawing (local only, never pushed)
-library/                      generated KiCad library (rebuilt on pull)
+library/                      generated library (rebuilt on pull; dsmd.toml [library] picks which)
   datasheets.sqlite, datasheets.kicad_dbl, datasheets.kicad_sym,
-  datasheets.pretty/, sym-lib-table, fp-lib-table
+  datasheets.pretty/, sym-lib-table, fp-lib-table      KiCad (kicad = true)
+  datasheets.SchLib, datasheets.PcbLib                  Altium (altium = true)
 ```
 
 A family's folder name follows its members (`STM32G031x6_STMicroelectronics`
@@ -101,6 +102,14 @@ pushed and sends the result straight back. Merges are by row key (`k`) and pin
 To use the library in KiCad, open `library/` as a project folder (the lib
 tables point at the symbols and footprints) or add `datasheets.kicad_dbl`
 as a database library (needs the SQLite ODBC driver).
+
+To use it in Altium Designer, add `library/datasheets.SchLib` and
+`library/datasheets.PcbLib` to your project or to Installed libraries. Each
+component carries the part's parameters and links its footprint by name; the
+footprints embed their 3D models. A clone of a workspace whose CAD tool is
+Altium builds this library instead of the KiCad one; switch with the desktop
+app's checkboxes or `altium` / `kicad` in `dsmd.toml`. A pull downloads only
+the parts whose CAD changed (cached in `.dsmd/cache/altium/`).
 
 ## Develop
 

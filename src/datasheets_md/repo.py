@@ -30,8 +30,11 @@ markdown = true
 pdf = true
 
 [library]
-# Build library/ (KiCad symbols, footprints, database library) on pull.
+# Build library/ on pull: the KiCad symbols, footprints and database library,
+# the Altium datasheets.SchLib + datasheets.PcbLib (3D models embedded), and
+# the SQLite parameter database.
 kicad = true
+altium = false
 sqlite = true
 """
 GITIGNORE = ".dsmd/\n"
@@ -73,6 +76,8 @@ class Repo:
         (repo.root / CONFIG).write_text(DEFAULT_CONFIG)
         (repo.root / ".gitignore").write_text(GITIGNORE)
         repo.save()
+        if workspace.get("cad_tool") == "altium":     # the workspace's CAD tool picks the library
+            repo.set_config(kicad=False, altium=True)
         return repo
 
     @classmethod
@@ -103,12 +108,13 @@ class Repo:
             data = {}
         pull, library = data.get("pull", {}), data.get("library", {})
         return {"markdown": bool(pull.get("markdown", True)), "pdf": bool(pull.get("pdf", True)),
-                "kicad": bool(library.get("kicad", True)), "sqlite": bool(library.get("sqlite", True))}
+                "kicad": bool(library.get("kicad", True)), "altium": bool(library.get("altium", False)),
+                "sqlite": bool(library.get("sqlite", True))}
 
     def set_config(self, **values):
         current = {**self.config(), **values}
         text = DEFAULT_CONFIG
-        for key in ("markdown", "pdf", "kicad", "sqlite"):
+        for key in ("markdown", "pdf", "kicad", "altium", "sqlite"):
             text = re.sub(rf"^{key} = (true|false)$", f"{key} = {'true' if current[key] else 'false'}", text,
                           flags=re.MULTILINE)
         (self.root / CONFIG).write_text(text)
