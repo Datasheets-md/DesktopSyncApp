@@ -1,0 +1,15 @@
+Privacy
+
+dBsync and the dsmd command line send your workspace data only to the
+datasheets.md server you sign in to, under the datasheets.md privacy policy:
+https://datasheets.md/privacy
+
+They have no telemetry, analytics or crash reporting.
+
+Two other requests carry no data about you or your workspace:
+
+- this setup downloads uv and Python from GitHub and dsmd from PyPI;
+- dsmd asks PyPI for the latest version once an hour. Set the environment
+  variable DSMD_NO_UPDATE_CHECK=1 to turn this off.
+
+dsmd is open source (MIT): https://github.com/Datasheets-md/DesktopSyncApp

@@ -14,6 +14,7 @@ DefaultDirName={%USERPROFILE}\.datasheets-md\installer
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableReadyPage=yes
+InfoBeforeFile=privacy.txt
 PrivilegesRequired=lowest
 OutputDir=Output
 OutputBaseFilename=dsmd-setup

@@ -122,3 +122,21 @@ pytest
 
 Standalone dBsync binaries (no Python needed) are built by
 `.github/workflows/build.yml` with PyInstaller from `packaging/dbsync.py`.
+
+## Privacy
+
+dsmd sends your workspace data only to the datasheets.md server you sign in to
+(`https://api.datasheets.md` unless you pick another), under the
+[datasheets.md privacy policy](https://datasheets.md/privacy). It has no
+telemetry, analytics or crash reporting.
+
+Two other requests carry no data about you or your workspace:
+
+- the release check asks PyPI (`https://pypi.org`) for the latest version once
+  an hour; `DSMD_NO_UPDATE_CHECK=1` turns it off;
+- the Windows installer downloads uv and Python from GitHub and dsmd from PyPI.
+
+## License and code signing
+
+MIT, see [LICENSE](LICENSE). The Windows installer is signed under the
+[code signing policy](CODE_SIGNING_POLICY.md).
