@@ -51,8 +51,6 @@ dsmd part rm SN74HC00N
 dsmd flag-removal SN74HC00X -m "not in the datasheet"   # suggest dropping a public PN (--family-of PART)
 dsmd pdf SN74HC00N                    # PDF into .dsmd/cache/
 dsmd package SN74HC00N                # draw the package, with your unpushed edits, into its package.png
-dsmd footprint SN74HC00N              # where the footprint pads come from; the land:<letter> lines still needed
-dsmd table SN74HC00N <id>             # print a {{table:<id>}} block of the part's datasheet.md (figure: its image path)
 dsmd open SN74HC00N                   # the part's web page
 dsmd categories                       # catalogue category ids, for mapping files
 dsmd feedback "a setting I need"      # tell the datasheets.md team (--kind bug|suggestion)

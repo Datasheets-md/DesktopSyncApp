@@ -125,6 +125,25 @@ A later change to an item's data (a pin renamed, the footprint swapped, a
 dimension corrected) reopens that item: after a pull its line says
 `unchecked` again with a new `version`.
 
+Two review lines also say what their data still lacks, so you can tell from
+the file alone what is left to fill in:
+
+    {"k":"cad:package_dimensions",...,"status":"incomplete","missing":["package:pitch"],"assumed":["package:height"],...}
+    {"k":"cad:footprint",...,"status":"incomplete","missing":["land:Y","land:C1"],...}
+
+- `status`: `complete`, `incomplete` (fill in the lines `missing` names: each
+  is a line of the same file with `"value": null`), `none` (the datasheet gives
+  none) or, on `cad:footprint`, `unusable` (`reason` says why).
+- On `cad:package_dimensions`, `assumed` names values the datasheet does not
+  print but which are made of ones it does (a height of standoff + body
+  thickness); the footprint and 3D model are drawn with them. Check them.
+- On `cad:footprint`, `status` is that of the datasheet's recommended land
+  pattern. While it is not `complete` the footprint's pads are calculated
+  (IPC-7351B); once it is, they are the manufacturer's.
+
+The server works both out: after your push and a `dsmd pull` they show the
+new state.
+
 ### Package dimensions
 
 The package lines of `parameters.jsonl` (section `package_dimensions`, `k`
@@ -197,31 +216,23 @@ and where you looked.
 
 ### Recommended land pattern
 
-A footprint's pads are the datasheet's recommended land pattern where it
-prints one the generator can take, else calculated (IPC-7351B).
-`dsmd footprint <part>` says which, and why a land pattern is not used.
-
-Some datasheets draw the pad layout with letters only (`Z G X Y C1 C2`) and
-print the values in a table beside it. Such a part has one line per letter
-after the package lines, keyed `land:<letter>` (section `land_pattern`):
+Some datasheets draw the recommended land pattern with letters only (`Z G X Y
+C1 C2`) and print the values in a table beside it. Such a part has one line
+per letter after the package lines, keyed `land:<letter>` (section
+`land_pattern`):
 
     {"k":"land:X","section":"land_pattern","name":"Pad width","symbol":"X","nom":0.55,"unit":"mm","table":"table L1 ... row X",...}
     {"k":"land:C1","section":"land_pattern","name":"Row span","symbol":"C1","value":null,"unit":"mm",...}
 
-`table` says where a value was read. `"value": null` means no value is known
-yet: the manufacturer's pads are drawn once the letters give the pad width
-(X), the pad length (Y) and the row span (C, or Z and G; a quad: C1 and C2).
-
-1. `dsmd footprint <part>` lists the letters, the ones still needed and your
-   unpushed edits.
-2. Read each needed value from the datasheet. `dsmd figure <part> <id>` and
-   `dsmd table <part> <id>` print the blocks a line's `source` cites (a
-   figure with the path of its image).
-3. Fill the value in (`"nom": 0.8`, or `min` / `max` as printed), set
-   `source` to the table you read it from, `dsmd push -m "..."`.
-
-A value you type replaces the one read and is kept when the datasheet is
-read again. `null` clears it.
+`table` says where a value was read and `source` points at that table (or
+at the land pattern drawing). `"value": null` is a value not known yet;
+`cad:footprint` lists these lines in `missing`. Read each from the datasheet
+(`grep -n '<element_id>' parts/<family>/datasheet.md`, the drawing in
+`images/`), fill it in (`"nom": 0.8`, or `min` / `max` as printed), set
+`source` to the table you read it from, and push. The manufacturer's pads
+are drawn once the letters give the pad width (X), the pad length (Y) and
+the row span (C, or Z and G; a quad: C1 and C2). A value you type replaces
+the one read and is kept when the datasheet is read again; `null` clears it.
 
 ## When the public part moves
 

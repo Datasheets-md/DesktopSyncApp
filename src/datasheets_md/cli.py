@@ -10,7 +10,7 @@ from importlib import resources
 
 import requests
 
-from . import __version__, auth, footprint_view, package_view, sync, update
+from . import __version__, auth, package_view, sync, update
 from .http import ApiError, Client
 from .repo import Repo, RepoError
 
@@ -303,20 +303,6 @@ def cmd_package(args, out):
     out.result(done, "\n".join(lines + done["summary"]))
 
 
-def cmd_footprint(args, out):
-    repo, client = _repo_client(args)
-    done = footprint_view.footprint(repo, client, args.part)
-    out.result(done, "\n".join(footprint_view.summary(done)))
-
-
-def _cmd_block(kind):
-    def cmd(args, out):
-        repo = Repo.find(args.C or ".")
-        done = footprint_view.block(repo, args.part, args.id, kind)
-        out.result(done, done["text"] + (f"\n\nimage     {done['image']}" if done.get("image") else ""))
-    return cmd
-
-
 def cmd_pdf(args, out):
     repo, client = _repo_client(args)
     path = sync.pdf(repo, client, args.part)
@@ -473,16 +459,6 @@ def parser():
     cmd.add_argument("part", help="part number, uuid or folder")
     cmd.add_argument("--saved", action="store_true", help="ignore local edits: draw the package as the server stores it")
     cmd.add_argument("--out", metavar="FILE", help="write the PNG here instead")
-    add("footprint", cmd_footprint, "say where a part's footprint pads come from (the datasheet's recommended land "
-                                    "pattern, or calculated) and list its land:<letter> lines, the ones still "
-                                    "needed and the ones changed locally; stores nothing").add_argument(
-        "part", help="part number, uuid or folder")
-    for kind in ("table", "figure"):
-        cmd = add(kind, _cmd_block(kind), f"print the {{{{{kind}:<id>}}}} block of a part's datasheet.md"
-                                          + (" and the path of its image" if kind == "figure" else
-                                             " (the id may be one of its rows')"))
-        cmd.add_argument("part", help="part number, uuid or folder")
-        cmd.add_argument("id", help="the element id a line's source cites")
     add("pdf", cmd_pdf, "print the path of a part's PDF: its family folder's copy, "
                         "or a download into .dsmd/cache when dsmd.toml has pdf = false").add_argument("part")
     add("open", cmd_open, "open a part's web page").add_argument("part")
