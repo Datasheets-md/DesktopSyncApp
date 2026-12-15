@@ -92,7 +92,7 @@ top of the CAD data tab:
 | `pin_table` | every pin's number, name and electrical type | the pin table; `pins.csv` |
 | `pin_map` | which pins are on the symbol and which pad each pin is | the pinout figure; `pins.csv` (`on_symbol`), `cad.yaml` (`pad_map`, `pin_map`) |
 | `footprint` | the footprint you place, from the source `cad.yaml` `footprint_source` names | the package drawing, or the recommended land pattern; `cad.yaml` `footprint` |
-| `symbol` | the symbol you place | `cad.yaml` `symbol` |
+| `symbol` | the symbol you place, from the source `cad.yaml` `symbol_source` names | `cad.yaml` `symbol` |
 
 Only `review` of these lines is yours to change; their `name`, `value` and
 `version` say what the item is now. `sources` lists where to check it, most
@@ -165,6 +165,27 @@ each would give now:
 source as a new CAD revision (after the push's other edits, so land pattern
 letters filled in the same push count), and `dsmd pull` brings the new
 `footprint`. A source it cannot use is refused with the reason.
+
+### Where the symbol comes from
+
+`cad.yaml` says the same of the symbol:
+
+    symbol_source: generated
+    symbol_options:
+      public: available
+      glyph: none
+      generated: available
+
+- `public`: the public library part's symbol, taken as is (with its pin
+  table); this part keeps its own footprint.
+- `glyph`: a library symbol (`symbol.base`). `available` once the part has
+  one, in use or kept from before; pick one in the web symbol editor.
+- `generated`: a box drawn from the pin table in the workspace's symbol
+  style, pin moves made by hand kept on it.
+
+Change `symbol_source` and `dsmd push` to switch, then `dsmd pull`. The
+symbol it replaces is kept and comes back as it was when you switch back.
+A source it cannot use is refused with the reason.
 
 ### Package dimensions
 
