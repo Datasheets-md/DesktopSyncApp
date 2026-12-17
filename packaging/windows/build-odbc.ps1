@@ -34,8 +34,8 @@ $amalgamation = (Get-ChildItem -Directory sqlite-amalgamation-*)[0].FullName
 Copy-Item "$amalgamation\sqlite3.c", "$amalgamation\sqlite3.h" $src
 Set-Location $src
 
-# What the Makefile's fixup step writes; a FILEVERSION part is 16 bits, so 0.99991 -> 0,9999,1
-(Get-Content resource.h.in) -replace '--VERS_C--', '0,9999,1' -replace '--VERS--', $OdbcVersion | Set-Content resource3.h
+# What the Makefile's fixup step writes; the .rc appends ,0,0 and a part is 16 bits, so 0,9999
+(Get-Content resource.h.in) -replace '--VERS_C--', '0,9999' -replace '--VERS--', $OdbcVersion | Set-Content resource3.h
 
 # The flags of upstream's Makefile.mingw64-cross for a driver with SQLite built in
 $flags = @('/nologo', '/O2', '/MT', '/W1', '/DNDEBUG=1', '/DWIN32=1',
