@@ -256,12 +256,16 @@ class Banner(QFrame):
     def __init__(self):
         super().__init__()
         self.setObjectName("Banner")
-        self.text = label("", wrap=True)
+        self.text = Elided("", mode=Qt.ElideRight)       # one line, whatever it says: never pushes the page down
         self.action = button("", slot=lambda: self.slot and self.slot())
         self.slot = None
         close = button("", "icon", self.hide, "close", C["secondary"])
         close.setToolTip("Dismiss")
-        box("h", self.text, self.action, close, spacing=12, margins=(20, 8, 12, 8), parent=self)
+        row = box("h", spacing=12, margins=(20, 6, 12, 6), parent=self)
+        row.addWidget(self.text, 1)
+        row.addWidget(self.action)
+        row.addWidget(close)
+        self.setFixedHeight(52)
         self.hide()
 
     def show_message(self, text, level="notice", action=None, slot=None):
@@ -269,6 +273,7 @@ class Banner(QFrame):
         self.style().unpolish(self)
         self.style().polish(self)
         self.text.setText(text)
+        self.text.setToolTip(text)
         self.action.setText(action or "")
         self.action.setVisible(bool(action))
         self.slot = slot
@@ -854,7 +859,7 @@ class Window(QMainWindow):
         self.setAcceptDrops(True)
         prefs = _prefs()
         self.server = (prefs.get("server") or auth.default_server()).rstrip("/")
-        self.me, self.workspaces, self.repo, self.rows, self.entries = None, [], None, [], []
+        self.me, self.workspaces, self.repo, self.rows, self.entries, self.waiting = None, [], None, [], [], []
         self.worker, self.background = None, []
         self.latest, self.updated_to = None, None
         self.started, self.last_line, self.job_name = 0.0, "", ""
@@ -1347,13 +1352,34 @@ class Window(QMainWindow):
                                + (f" in {parts} part{'s' * (parts != 1)}" if self.rows else ""))
         w.count.setText(str(len(self.rows)))
         w.count.setVisible(bool(self.rows))
-        lines = model.notices(report)
-        w.notice.show_message("  ".join(lines)) if lines else w.notice.hide()
+        lines, self.waiting = model.notices(report), model.upstream(report)
+        if lines:
+            w.notice.show_message("  ".join(lines), "notice", *(("Details", self.show_upstream) if self.waiting else ()))
+        else:
+            w.notice.hide()
         w.empty_text.setText(f"Everything in {self.repo.root} matches what you last pulled. "
                              "A few things you can do next:")
         self.update_push_button()
         if w.side.currentIndex() == 0:
             self.show_selected_change()
+
+    def show_upstream(self):
+        """The parts whose public part changed rows that wait for a decision, one per line."""
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Public changes waiting for your decision")
+        dialog.resize(720, 480)
+        text = QPlainTextEdit()
+        text.setObjectName("Log")
+        text.setReadOnly(True)
+        text.setFont(QFont(theme.MONO))
+        text.setPlainText("\n".join(f"{part:<32} {rows:>4} row{'s' * (rows != 1)}   dsmd upstream {part}"
+                                     for part, rows in self.waiting))
+        hint = label("Each part's public part changed rows you also have. Compare and decide with the command "
+                     "shown, in a terminal in the working copy: take the public value or keep yours.", "muted",
+                     wrap=True)
+        box("v", hint, text, box("h", None, button("Close", slot=dialog.accept)), spacing=12,
+            margins=(20, 20, 20, 20), parent=dialog)
+        dialog.exec()
 
     def update_push_button(self):
         w = self.work

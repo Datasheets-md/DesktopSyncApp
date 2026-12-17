@@ -51,3 +51,10 @@ def test_web_origin():
     assert model.web_origin("https://api.datasheets.md") == "https://datasheets.md"
     assert model.web_origin("https://dev.example.net") == "https://dev.example.net"
     assert model.web_origin("https://api.x", "https://app.x/private/uuid/1") == "https://app.x"
+
+
+def test_many_upstream_parts_make_one_notice_line():
+    report = {"parts": [], "generated_edited": [], "upstream": [
+        {"path": f"parts/F/P{i}", "rows": 3} for i in range(40)] + [{"path": "parts/F/Q", "rows": None}]}
+    assert model.notices(report) == ["40 parts changed publicly; 120 rows wait for your decision."]
+    assert model.upstream(report)[0] == ("P0", 3) and len(model.upstream(report)) == 40
