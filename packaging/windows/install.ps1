@@ -263,7 +263,7 @@ function Install-Dsmd {
     }
     Set-UserPath     # first, or uv warns that bin is not on the PATH
     Write-Host "Installing $Package (latest) with Python $Python"
-    Invoke-Uv tool install --upgrade --force --python $Python $Package
+    Invoke-Uv tool install --upgrade --force --compile-bytecode --python $Python $Package     # compiled now, not on the first start
     Set-Shortcut
     Confirm-OdbcDriver
     $version = & (Join-Path $BinDir 'dsmd.exe') --version
