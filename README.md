@@ -88,7 +88,7 @@ library/                      generated library (rebuilt on pull; `cad` in dsmd.
   datasheets.sqlite                                     parameters (sqlite = true)
   datasheets.kicad_dbl, datasheets.kicad_sym,
   datasheets.pretty/, sym-lib-table, fp-lib-table      KiCad
-  datasheets.SchLib, datasheets.PcbLib                  Altium
+  datasheets.SchLib, datasheets.PcbLib, datasheets.DbLib  Altium
 ```
 
 A family's folder name follows its members (`STM32G031x6_STMicroelectronics`
@@ -110,7 +110,11 @@ CAD changed (cached in `.dsmd/cache/kicad/`).
 To use it in Altium Designer, add `library/datasheets.SchLib` and
 `library/datasheets.PcbLib` to your project or to Installed libraries. Each
 component carries the part's parameters and links its footprint by name; the
-footprints embed their 3D models. A pull downloads only the parts whose CAD
+footprints embed their 3D models. Or add `datasheets.DbLib` as a database
+library (needs the 64-bit SQLite3 ODBC Driver): each row of `datasheets.sqlite`
+names its component and footprint in the `Library Ref` / `Footprint Ref`
+columns, and the DbLib points at the database by its full path, so rebuild
+(pull) after moving the folder. A pull downloads only the parts whose CAD
 changed (cached in `.dsmd/cache/altium/`).
 
 Which CAD library is built: `cad = "workspace"` in `dsmd.toml` (the default)
