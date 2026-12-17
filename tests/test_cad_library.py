@@ -1,5 +1,6 @@
 """dsmd.toml's `cad`: which CAD library library/ builds, "workspace" following the
 workspace's CAD tool as set on the web."""
+import sqlite3
 import pytest
 
 from datasheets_md import library, sync
@@ -102,3 +103,23 @@ def test_the_footprints_step_model_is_written_next_to_it_and_cached(tmp_path):
     assert server.downloads == ["https://api.test/f/R0805.step"]
     library.build(server, str(out), sqlite=False, cache_dir=str(cache), say=lambda _: None)
     assert len(server.downloads) == 1 and (out / "datasheets.pretty" / "R0805.step").exists()
+
+
+def test_each_category_table_carries_only_the_parameters_its_parts_fill(tmp_path):
+    def part(pn, category, **params):
+        return {"part_number": pn, "description": "", "kicad_symbol": "", "kicad_footprint": "", "manufacturer": "",
+                "package": "", "category": category, "parameters": [{"key": k, "value": v} for k, v in params.items()]}
+    components = [part("C1", "Capacitors", Capacitance="100 nF", Tolerance=""),
+                  part("D1", "Diodes", Forward_Voltage="0.7 V")]
+    columns = library.param_columns(components)
+    path = tmp_path / library.SQLITE
+    tables = library.write_sqlite(str(path), components, columns, {}, altium=True)
+    assert tables == {"Capacitors": ["Capacitance"], "Diodes": ["Forward_Voltage"]}
+    conn = sqlite3.connect(path)
+    capacitor_columns = [row[1] for row in conn.execute('PRAGMA table_info("Capacitors")')]
+    assert "Capacitance" in capacitor_columns and "Library Ref" in capacitor_columns
+    assert "Forward_Voltage" not in capacitor_columns and "Tolerance" not in capacitor_columns
+    dblib = library.dblib_document(tables, str(path))
+    assert "FieldNameOnly=Capacitance|" in dblib and "FieldName=Capacitors.Forward_Voltage|" not in dblib
+    dbl = library.dbl_document(tables)
+    assert [f["column"] for f in dbl["libraries"][1]["fields"]][-1] == "Forward_Voltage"

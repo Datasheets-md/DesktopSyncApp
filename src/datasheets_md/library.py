@@ -168,32 +168,33 @@ def _row(comp, columns, delivered):
 
 def write_sqlite(path, components, columns, delivered, altium=False):
     """Rewrite the database: one table per category keyed by IPN, with Altium's link columns
-    when `altium`. Returns the table names."""
+    when `altium`. A table gets only the `columns` its own parts fill. Returns {table: those columns}."""
     tables = {}
     for comp in components:
         if comp["part_number"]:
             name = sanitize_table(comp["category"] or "") or "Uncategorized"
             tables.setdefault(name, []).append(_row(comp, set(columns), delivered))
-    all_columns = _dedup(STANDARD_COLUMNS + (ALTIUM_COLUMNS if altium else []) + columns)
     for suffix in ("", "-wal", "-shm"):
         try:
             os.remove(path + suffix)
         except FileNotFoundError:
             pass
-    conn = sqlite3.connect(path)
+    conn, out = sqlite3.connect(path), {}
     try:
         cur = conn.cursor()
-        definition = ", ".join(f'"{c}" TEXT' for c in all_columns)
-        placeholders = ", ".join("?" for _ in all_columns)
-        names = ", ".join(f'"{c}"' for c in all_columns)
         for table, rows in sorted(tables.items()):
+            out[table] = [c for c in columns if any(row.get(c) for row in rows)]
+            all_columns = _dedup(STANDARD_COLUMNS + (ALTIUM_COLUMNS if altium else []) + out[table])
+            definition = ", ".join(f'"{c}" TEXT' for c in all_columns)
+            placeholders = ", ".join("?" for _ in all_columns)
+            names = ", ".join(f'"{c}"' for c in all_columns)
             cur.execute(f'CREATE TABLE "{table}" ({definition}, PRIMARY KEY("{KEY_COLUMN}"))')
             cur.executemany(f'INSERT OR REPLACE INTO "{table}" ({names}) VALUES ({placeholders})',
                             [[row.get(c, "") for c in all_columns] for row in rows])
         conn.commit()
     finally:
         conn.close()
-    return sorted(tables)
+    return out
 
 
 # ----- KiCad database library -----------------------------------------------------------
@@ -217,9 +218,10 @@ def _odbc_connection():
     return f"Driver={{SQLite3}};Database=${{CWD}}/{SQLITE}"
 
 
-def dbl_document(tables, columns):
+def dbl_document(tables):
+    """`tables`: {table: its parameter columns}, as write_sqlite returns."""
     libraries = []
-    for table in tables:
+    for table, columns in tables.items():
         fields = []
         for column, on_add, in_chooser, show_name in _COMMON_FIELDS:
             entry = {"column": column, "name": column, "visible_on_add": on_add, "visible_in_chooser": in_chooser}
@@ -239,10 +241,11 @@ def dbl_document(tables, columns):
 
 # ----- Altium database library -----------------------------------------------------------
 
-def dblib_document(tables, columns, sqlite_path):
+def dblib_document(tables, sqlite_path):
     """datasheets.DbLib: Altium's INI-style database library over the SQLite file, through
     the SQLite3 ODBC driver. Each table is looked up by IPN; the Library/Footprint Ref and
-    Path columns name the component in datasheets.SchLib and its footprint in datasheets.PcbLib."""
+    Path columns name the component in datasheets.SchLib and its footprint in datasheets.PcbLib.
+    `tables`: {table: its parameter columns}, as write_sqlite returns."""
     lines = ["[OutputDatabaseLinkFile]", "Version=1.1", "[DatabaseLinks]",
              "ConnectionString=Provider=MSDASQL.1;Persist Security Info=False;"
              f'Extended Properties="DRIVER=SQLite3 ODBC Driver;Database={sqlite_path};"',
@@ -250,18 +253,17 @@ def dblib_document(tables, columns, sqlite_path):
              "QuoteTableNames=1", "UseTableSchemaName=0", "DefaultColumnType=VARCHAR(255)",
              "LibraryDatabaseType=", "LibraryDatabasePath=", "DatabasePathRelative=0", "TopPanelCollapsed=0",
              "LibrarySearchPath=", "OrcadMultiValueDelimiter=,", "SearchSubDirectories=0", "SchemaName=",
-             f"LastFocusedTable={tables[0] if tables else ''}"]
+             f"LastFocusedTable={next(iter(tables), '')}"]
     for n, table in enumerate(tables, 1):
         lines += [f"[Table{n}]", "SchemaName=", f"TableName={table}", "Enabled=True", "UserWhere=0",
                   f"UserWhereText=[{KEY_COLUMN}] = '{{{KEY_COLUMN}}}'"]
     # (column, Altium parameter, visible on add); [..] names are Altium's own component fields
-    maps = [(KEY_COLUMN, KEY_COLUMN, False), ("Value", "Comment", True), ("Description", "[Description]", False),
-            *[(c, f"[{c}]", False) for c in ALTIUM_COLUMNS],
-            *[(c, c, on_add) for c, on_add, _, _ in _COMMON_FIELDS if c != "Value"],
-            *[(c, c.replace("_", " "), False) for c in columns]]
+    common = [(KEY_COLUMN, KEY_COLUMN, False), ("Value", "Comment", True), ("Description", "[Description]", False),
+              *[(c, f"[{c}]", False) for c in ALTIUM_COLUMNS],
+              *[(c, c, on_add) for c, on_add, _, _ in _COMMON_FIELDS if c != "Value"]]
     n = 0
-    for table in tables:
-        for column, parameter, on_add in maps:
+    for table, columns in tables.items():
+        for column, parameter, on_add in common + [(c, c.replace("_", " "), False) for c in columns]:
             n += 1
             lines += [f"[FieldMap{n}]",
                       f"Options=FieldName={table}.{column}|TableNameOnly={table}|FieldNameOnly={column}"
@@ -469,9 +471,9 @@ def build(client, out_dir, *, formats=("kicad",), sqlite=True, cache_dir=None, s
     tables = write_sqlite(os.path.join(out_dir, SQLITE), components, columns, delivered, altium=altium)
     if altium and hashes and sqlite:
         hashes[DBLIB] = _write(os.path.join(out_dir, DBLIB),
-                               dblib_document(tables, columns, os.path.abspath(os.path.join(out_dir, SQLITE))))
+                               dblib_document(tables, os.path.abspath(os.path.join(out_dir, SQLITE))))
     if kicad:
-        hashes[DBL] = _write(os.path.join(out_dir, DBL), json.dumps(dbl_document(tables, columns), indent=4))
+        hashes[DBL] = _write(os.path.join(out_dir, DBL), json.dumps(dbl_document(tables), indent=4))
         if parts:
             hashes[f"{LIB}.kicad_sym"] = _write(os.path.join(out_dir, f"{LIB}.kicad_sym"), merge_symbols(parts))
             symbols = sum(1 for p in parts if (p.get("kicad_sym") or "").strip())
