@@ -132,7 +132,7 @@ def test_build_writes_the_library_and_downloads_only_what_changed(tmp_path):
     server.parts = server.parts[:2]              # the diode left the workspace
     library.build(server, str(out), formats=("altium",), sqlite=False, cache_dir=str(cache), say=print)
     assert server.downloads == [] and (out / "datasheets.PcbLib").read_bytes() != first
-    assert sorted(p.name for p in cache.iterdir()) == sorted(f"h-{pn}" for pn in CAPS)
+    assert sorted(p.name for p in (cache / "altium").iterdir()) == sorted(f"h-{pn}" for pn in CAPS)
 
 
 def test_a_server_without_altium_export_is_said(tmp_path):

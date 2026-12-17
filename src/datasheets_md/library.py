@@ -311,18 +311,9 @@ def _lib_tables():
 
 # ----- build ---------------------------------------------------------------------------------
 
-def _altium_files(client, parts, cache_dir, say):
-    """[(schlib bytes or None, pcblib bytes or None)] per part, from the cache or the server.
-    The cache keeps only what this build used."""
-    wanted = []
-    for part in parts:
-        digest = (part.get("manifest") or {}).get("realization_hash") or ""
-        for entry in part.get("files") or []:
-            if entry["name"].endswith((".SchLib", ".PcbLib")):
-                wanted.append((digest, entry))
-    if not wanted and parts:
-        raise ApiError("the server sent no Altium files; it may not support Altium export yet")
-
+def _cached_files(client, parts, suffixes, cache_dir):
+    """[{name: bytes}] per part: its `files` ending in `suffixes`, from the cache (by realization)
+    or the server. The cache keeps only what this build used. Returns (files, downloaded)."""
     def path(digest, entry):
         return os.path.join(cache_dir, digest or "nohash", entry["name"])
 
@@ -337,20 +328,29 @@ def _altium_files(client, parts, cache_dir, say):
             fh.write(data)
         return data, True
 
+    wanted = [[((part.get("manifest") or {}).get("realization_hash") or "", entry)
+               for entry in part.get("files") or [] if entry["name"].lower().endswith(suffixes)] for part in parts]
+    flat = [item for items in wanted for item in items]
     with ThreadPoolExecutor(DOWNLOADS) as pool:
-        loaded = dict(zip([path(*item) for item in wanted], pool.map(load, wanted)))
-    fresh = sum(new for _, new in loaded.values())
-    say(f"  library/ Altium files: {fresh} downloaded, {len(loaded) - fresh} unchanged")
+        loaded = dict(zip([path(*item) for item in flat], pool.map(load, flat)))
     keep = {os.path.dirname(p) for p in loaded}
     for name in os.listdir(cache_dir) if os.path.isdir(cache_dir) else []:
         if os.path.join(cache_dir, name) not in keep:
             shutil.rmtree(os.path.join(cache_dir, name), ignore_errors=True)
+    out = [{entry["name"]: loaded[path(digest, entry)][0] for digest, entry in items} for items in wanted]
+    return out, sum(new for _, new in loaded.values())
+
+
+def _altium_files(client, parts, cache_dir, say):
+    """[(schlib bytes or None, pcblib bytes or None)] per part."""
+    files, fresh = _cached_files(client, parts, (".schlib", ".pcblib"), cache_dir)
+    if parts and not any(files):
+        raise ApiError("the server sent no Altium files; it may not support Altium export yet")
+    say(f"  library/ Altium files: {fresh} downloaded, {sum(map(len, files)) - fresh} unchanged")
     out = []
-    for part in parts:
-        digest = (part.get("manifest") or {}).get("realization_hash") or ""
-        files = {entry["name"].rsplit(".", 1)[1]: loaded[path(digest, entry)][0] for entry in part.get("files") or []
-                 if entry["name"].endswith((".SchLib", ".PcbLib"))}
-        out.append((files.get("SchLib"), files.get("PcbLib")))
+    for named in files:
+        by_ext = {name.rsplit(".", 1)[1]: data for name, data in named.items()}
+        out.append((by_ext.get("SchLib"), by_ext.get("PcbLib")))
     return out
 
 
@@ -395,6 +395,7 @@ def build(client, out_dir, *, formats=("kicad",), sqlite=True, cache_dir=None, s
     "components", "tables", "symbols", "footprints"} -- the hashes of the outputs, so `status`
     can tell when one was edited by hand."""
     kicad, altium = "kicad" in formats, "altium" in formats
+    cache_dir = cache_dir or os.path.join(out_dir, ".cad-cache")
     if not kicad:
         _remove_kicad(out_dir)
     if not altium:
@@ -419,17 +420,25 @@ def build(client, out_dir, *, formats=("kicad",), sqlite=True, cache_dir=None, s
         pretty = os.path.join(out_dir, f"{LIB}.pretty")
         for name in os.listdir(pretty) if os.path.isdir(pretty) else []:
             os.remove(os.path.join(pretty, name))
-        for part in parts:
+        # a footprint names its 3D model `./<name>.step`: the STEP goes next to it
+        models, fresh = _cached_files(client, parts, (".step", ".stp"), os.path.join(cache_dir, "kicad"))
+        for part, named in zip(parts, models):
             name = _footprint_name(part.get("footprint_ref") or "")
             if name and part.get("kicad_mod"):
                 hashes[f"{LIB}.pretty/{name}.kicad_mod"] = _write(os.path.join(pretty, f"{name}.kicad_mod"),
                                                                  part["kicad_mod"])
+                for model, data in named.items():
+                    with open(os.path.join(pretty, model), "wb") as fh:
+                        fh.write(data)
+                    hashes[f"{LIB}.pretty/{model}"] = hashlib.sha256(data).hexdigest()
         footprints = sum(1 for key in hashes if key.endswith(".kicad_mod"))
+        step = sum(1 for key in hashes if key.lower().endswith((".step", ".stp")))
+        say(f"  library/ 3D models: {step} ({fresh} downloaded)")
         for name, text in _lib_tables().items():
             hashes[name] = _write(os.path.join(out_dir, name), text)
     if altium:
         written, altium_symbols, altium_footprints = build_altium(
-            client, out_dir, cache_dir or os.path.join(out_dir, ".altium-cache"), say)
+            client, out_dir, os.path.join(cache_dir, "altium"), say)
         hashes.update(written)
         say(f"library/ Altium: {altium_symbols} symbols in {ALTIUM_FILES[0]}, "
             f"{altium_footprints} footprints in {ALTIUM_FILES[1]}")
