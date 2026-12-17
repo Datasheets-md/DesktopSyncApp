@@ -1,4 +1,4 @@
-"""dBsync: the desktop face of dsmd (Spec 27a 4).
+"""datasheets.md Desktop (formerly dBsync): the desktop face of dsmd (Spec 27a 4).
 
 Every button calls the same `sync` function as the CLI, in a worker thread,
 and the log pane shows the same lines the CLI prints. No logic lives here
@@ -74,7 +74,7 @@ class Window(QWidget):
         self.setWindowTitle(f"{APP_NAME} {__version__}")
         self.resize(720, 640)
         prefs = _prefs()
-        self.repo = None
+        self.repo, self.pending = None, None
         self.worker = None
 
         self.server = QLineEdit(prefs.get("server") or auth.default_server())
@@ -84,7 +84,10 @@ class Window(QWidget):
         self.workspace = QComboBox()
         self.folder = QLineEdit(prefs.get("folder", ""))
         browse = QPushButton("Browse...")
-        self.open_button = QPushButton("Clone / Open")
+        self.open_button = QPushButton("Clone here")
+        self.folder_state = QLabel()         # what the folder is, read on every change
+        self.folder_state.setWordWrap(True)
+        self.action = None                   # what open_button does: "clone", "continue" or nothing
         self.toggles = {key: QCheckBox(text) for key, text in
                         (("markdown", "Markdown datasheets"), ("pdf", "PDF datasheets"), ("sqlite", "SQLite database"))}
         self.cad = QComboBox()           # dsmd.toml's `cad`, as item data
@@ -124,6 +127,7 @@ class Window(QWidget):
         for w in (self.folder, browse, self.open_button):
             folder_row.addWidget(w)
         form.addRow("Folder", folder_row)
+        form.addRow("", self.folder_state)
         toggle_row = QHBoxLayout()
         for box in self.toggles.values():
             toggle_row.addWidget(box)
@@ -148,6 +152,8 @@ class Window(QWidget):
         self.sign_in.clicked.connect(self.do_sign_in)
         self.sign_out.clicked.connect(self.do_sign_out)
         browse.clicked.connect(self.do_browse)
+        self.folder.editingFinished.connect(self.inspect_folder)
+        self.workspace.currentIndexChanged.connect(lambda _: self.update_open_button())
         self.open_button.clicked.connect(self.do_open)
         self.pull_button.clicked.connect(self.do_pull)
         self.push_button.clicked.connect(self.do_push)
@@ -157,9 +163,7 @@ class Window(QWidget):
         self.cad.activated.connect(lambda index: self.repo and self.repo.set_config(cad=self.cad.itemData(index)))
 
         self.refresh_account()
-        if self.folder.text() and (Path(self.folder.text()) / ".dsmd").is_dir():
-            self.do_open()
-        self.update_buttons()
+        self.inspect_folder()
 
     # ----- helpers ---------------------------------------------------------------
 
@@ -211,6 +215,7 @@ class Window(QWidget):
         self.sign_in.setEnabled(not signed_in)
         self.sign_out.setEnabled(signed_in)
         self.pull_button.setEnabled(self.repo is not None)
+        self.update_open_button()
         report = sync.status(self.repo) if self.repo else None
         states = [f["state"] for p in report["parts"] for f in p["files"]] + \
                  [s["state"] for s in report["settings"] + report["datasheets"]] if report else []
@@ -219,6 +224,15 @@ class Window(QWidget):
         self.push_button.setEnabled(bool(modified) and not blocked)
         self.show_status(report)
         self.check_update()
+
+    def update_open_button(self):
+        busy = bool(self.worker and self.worker.isRunning())
+        self.open_button.setVisible(self.action is not None)
+        self.open_button.setEnabled(not busy and (self.action == "continue" or
+                                                  (self.action == "clone" and self.workspace.currentData() is not None)))
+        self.open_button.setToolTip("Sign in and pick a workspace first"
+                                    if self.action == "clone" and self.workspace.currentData() is None else "")
+        self.workspace.setEnabled(self.action == "clone")     # a working copy belongs to its workspace
 
     def check_update(self):
         """Ask (at most once an hour, cached with the CLI's check) whether a newer release exists;
@@ -286,9 +300,7 @@ class Window(QWidget):
             self.workspace.clear()
             for w in workspaces:
                 self.workspace.addItem(f"{w.get('name')} ({w['id']})", w["id"])
-            if self.repo:
-                index = self.workspace.findData(self.repo.state["workspace_id"])
-                self.workspace.setCurrentIndex(max(index, 0))
+            self.show_workspace()
         if auth.Credentials(self.server_url()).stored() or os.environ.get("DSMD_TOKEN"):
             self.run(job, done)
 
@@ -309,18 +321,67 @@ class Window(QWidget):
         folder = QFileDialog.getExistingDirectory(self, "Working copy folder", self.folder.text() or str(Path.home()))
         if folder:
             self.folder.setText(folder)
+            self.inspect_folder()
 
-    def attach(self, root):
-        self.repo = Repo.find(root)
-        _save_prefs(folder=str(self.repo.root))
-        cfg = self.repo.config()
+    def inspect_folder(self):
+        """Read the chosen folder the way GitHub Desktop reads one: a working copy (or a folder
+        inside one) opens at once and brings its server and workspace; an unfinished clone
+        offers to continue; an empty or new folder offers a clone; anything else is refused."""
+        folder = self.folder.text().strip()
+        self.repo, self.action = None, None
+        try:
+            repo = Repo.find(folder) if folder else None
+        except (RepoError, OSError, ValueError):
+            repo = None
+        if repo:
+            self.folder.setText(str(repo.root))
+            if repo.state.get("server") and repo.state["server"] != self.server_url():
+                self.server.setText(repo.state["server"])
+                self.refresh_account()
+            name = repo.state.get("workspace_name") or repo.state.get("workspace_id")
+            if repo.state.get("incomplete"):
+                self.pending = repo
+                self.action = "continue"
+                self.open_button.setText("Continue clone")
+                self.folder_state.setText(f"An unfinished clone of workspace {name}. Continue it to finish.")
+            else:
+                self.attach(repo)
+                self.folder_state.setText(f"A working copy of workspace {name} ({len(repo.parts())} parts). "
+                                          "Pull fetches the latest; Push sends your changes.")
+        elif not folder:
+            self.folder_state.setText("Choose a working copy to open, or an empty folder to clone a workspace into.")
+        elif Path(folder).is_dir() and any(Path(folder).iterdir()):
+            self.folder_state.setText("This folder has files but is not a dsmd working copy. "
+                                      "Choose a working copy, or an empty folder to clone into.")
+        else:
+            self.action = "clone"
+            self.open_button.setText("Clone here")
+            self.folder_state.setText("Empty folder: clone the selected workspace into it." if Path(folder).is_dir()
+                                      else "New folder: clone the selected workspace into it.")
+        self.show_workspace()
+        if self.worker and self.worker.isRunning():     # a sign-in check for the folder's server; it ends with update_buttons
+            self.update_open_button()
+        else:
+            self.update_buttons()
+
+    def show_workspace(self):
+        """The workspace list follows the folder: a working copy picks its own."""
+        repo = self.repo or (self.pending if self.action == "continue" else None)
+        if repo:
+            index = self.workspace.findData(repo.state["workspace_id"])
+            if index >= 0:
+                self.workspace.setCurrentIndex(index)
+
+    def attach(self, repo):
+        self.repo = repo
+        _save_prefs(folder=str(repo.root))
+        cfg = repo.config()
         for key, box in self.toggles.items():
             box.blockSignals(True)
             box.setChecked(cfg[key])
             box.blockSignals(False)
         self.show_cad()
-        self.say(f"Working copy {self.repo.root} ({self.repo.state.get('workspace_name')})")
-        self.update_buttons()
+        self.say(f"Opened working copy {repo.root} ({repo.state.get('workspace_name')})")
 
     def show_cad(self):
         """The CAD library choice; "Workspace setting" names what the workspace's tool builds."""
@@ -341,24 +402,14 @@ class Window(QWidget):
         self.cad.setCurrentIndex(next((i for i, (_, value) in enumerate(items) if value == cad), 0))
 
     def do_open(self):
-        folder = self.folder.text().strip()
-        if not folder:
-            QMessageBox.information(self, APP_NAME, "Choose a folder first.")
-            return
-        if (Path(folder) / ".dsmd").is_dir():
-            try:
-                self.attach(folder)
-            except RepoError as exc:
-                self.say(f"Error: {exc}")
-            return
-        workspace_id = self.workspace.currentData()
-        if workspace_id is None:
-            QMessageBox.information(self, APP_NAME, "Sign in and pick a workspace to clone.")
-            return
+        if self.action == "continue":
+            folder, workspace_id = str(self.pending.root), self.pending.state["workspace_id"]
+        else:
+            folder, workspace_id = self.folder.text().strip(), self.workspace.currentData()
         self.run(lambda say: sync.clone(self.client(), workspace_id, folder, say=say),
                  lambda result: (self.say(f"Cloned {result['parts']} parts"),
                                  result["library_error"] and self.say(f"warning {result['library_error']}"),
-                                 self.attach(folder)))
+                                 self.inspect_folder()))
 
     def repo_client(self):
         return self.client(self.repo.state["workspace_id"]) if self.repo else None
