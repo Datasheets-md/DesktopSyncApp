@@ -135,7 +135,7 @@ def upgrade_command(version):
         pipx = shutil.which("pipx")
         return ([pipx, "upgrade", prefix.name], None) if pipx else (None, f"installed with pipx; run: pipx upgrade {prefix.name}")
     if (prefix / "uv-receipt.toml").exists():
-        uv = shutil.which("uv")
+        uv = _find_uv(prefix)
         return ([uv, "tool", "upgrade", prefix.name], None) if uv else (None, f"installed with uv; run: uv tool upgrade {prefix.name}")
     package = _installed_package()
     in_venv = sys.prefix != sys.base_prefix
@@ -150,6 +150,36 @@ def upgrade_command(version):
     if not in_venv and Path(__file__).resolve().is_relative_to(Path(site.getusersitepackages()).resolve()):
         argv.append("--user")
     return argv, None
+
+
+def _find_uv(prefix):
+    """The uv that manages a uv tool install: the Windows installer's private uv for an install it
+    made, else uv on PATH, else where uv's own installers put it -- an app started from a shortcut
+    often runs without the PATH a terminal has."""
+    private = _installer_uv(prefix)
+    if private:
+        return private
+    found = shutil.which("uv")
+    if found:
+        return found
+    exe = "uv.exe" if os.name == "nt" else "uv"
+    places = [Path.home() / ".local" / "bin" / exe, Path.home() / ".cargo" / "bin" / exe]
+    if os.environ.get("LOCALAPPDATA"):                  # winget
+        places.append(Path(os.environ["LOCALAPPDATA"]) / "Microsoft" / "WinGet" / "Links" / exe)
+    return next((str(p) for p in places if p.is_file()), None)
+
+
+def _installer_uv(prefix):
+    """The Windows installer's private uv for an install it made under ~/.datasheets-md/uv, with its
+    folders set for the upgrade (packaging/windows/install.ps1 uses the same); None for a uv tool
+    install made some other way. The installer never puts this uv on PATH."""
+    home = user_dir() / "uv"
+    if Path(prefix).parent != home / "tools":
+        return None
+    os.environ.update(UV_TOOL_DIR=str(home / "tools"), UV_TOOL_BIN_DIR=str(user_dir() / "bin"),
+                      UV_PYTHON_INSTALL_DIR=str(home / "python"), UV_CACHE_DIR=str(home / "cache"))
+    exe = home / ("uv.exe" if os.name == "nt" else "uv")
+    return str(exe) if exe.exists() else None
 
 
 def update_to(latest, say):
