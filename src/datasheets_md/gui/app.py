@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 import platformdirs
-from PySide6.QtCore import QLoggingCategory, QPoint, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QLoggingCategory, QPoint, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -25,6 +25,7 @@ from PySide6.QtGui import (
     QPainter,
     QPalette,
     QPixmap,
+    QRadialGradient,
     QTextCursor,
     QTextFormat,
 )
@@ -357,10 +358,41 @@ class Worker(QThread):
 
 # ----- the pages -------------------------------------------------------------------------------
 
-class SignInPage(QWidget):
-    def __init__(self, win):
+class GlowPage(QWidget):
+    """A page lit like the website: a base colour under soft elliptical glows (CSS radial-gradient)."""
+    BASE = C["surface"]
+
+    def __init__(self):
         super().__init__()
         self.setObjectName("Page")
+
+    def glows(self):
+        """[(centre x, centre y, radius x, radius y, [(stop, colour), ...])] in pixels."""
+        return []
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(self.BASE))
+        for cx, cy, rx, ry, stops in self.glows():
+            gradient = QRadialGradient(0, 0, 1)
+            for at, colour in stops:
+                gradient.setColorAt(at, colour)
+            painter.save()
+            painter.translate(cx, cy)
+            painter.scale(rx, ry)               # a unit circle stretched into the ellipse
+            painter.fillRect(QRectF(-cx / rx, -cy / ry, self.width() / rx, self.height() / ry), gradient)
+            painter.restore()
+
+
+class SignInPage(GlowPage):
+    BASE = "#06080d"
+
+    def glows(self):                        # --ok-hero-bg: ellipse 1400px 700px at 20% 0%
+        return [(self.width() * 0.2, 0, 1400, 700,
+                 [(0, QColor("#131a2a")), (0.5, QColor("#0a0d14")), (1, QColor("#06080d"))])]
+
+    def __init__(self, win):
+        super().__init__()
         logo = QLabel()
         logo.setPixmap(QPixmap(str(theme.ASSETS / "logo.png")).scaled(72, 72, Qt.KeepAspectRatio,
                                                                        Qt.SmoothTransformation))
@@ -403,8 +435,11 @@ class SignInPage(QWidget):
         self.sign_in.setEnabled(not waiting)
 
 
-class StartPage(QWidget):
+class StartPage(GlowPage):
     """Let's get started: the workspaces on the server, and how to get one onto this computer."""
+
+    def glows(self):                        # --ok-glow-azure in a 720 x 520 box off the top-right corner
+        return [(self.width() - 240, -40, 509, 735, [(0, QColor(173, 198, 255, 46)), (0.7, QColor(173, 198, 255, 0))])]
 
     def __init__(self, win):
         super().__init__()

@@ -24,6 +24,11 @@ C = {
     "selected": "rgba(59,130,246,.16)",
 }
 DISPLAY, BODY, MONO, ICONS = "Space Grotesk", "Inter", "JetBrains Mono", "Material Design Icons"
+# A card's light leak (.ok-bento::before: --ok-glow-primary at 60%): rgba(37,99,235,.13) over the card colour,
+# fading out from the top centre. Qt gradients cannot blend over the background, so the first stop is pre-mixed;
+# in a widget's bounding box the circle stretches into the CSS ellipse.
+LEAK = ("qradialgradient(cx:0.5, cy:0, radius:0.9, fx:0.5, fy:0, stop:0 #1f293e, stop:0.7 #1e2024, "
+        "stop:1 #1e2024)")
 CTA = "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #60a5fa, stop:1 #2563eb)"
 
 
@@ -152,8 +157,8 @@ QCheckBox::indicator:checked {{ background: {C['primary']}; border-color: {C['pr
 QFrame#Toolbar {{ background: {C['low']}; border-bottom: 1px solid {C['hairline']}; }}
 QFrame#Sidebar {{ background: {C['low']}; border-right: 1px solid {C['hairline']}; }}
 QFrame#Tabs {{ background: {C['container']}; border-radius: 20px; }}
-QFrame[card="true"] {{ background: {C['container']}; border-radius: 16px; }}
-QFrame[card="panel"] {{ background: {C['container']}; border: 1px solid {C['hairline']}; border-radius: 18px; }}
+QFrame[card="true"] {{ background: {LEAK}; border-radius: 16px; }}
+QFrame[card="panel"] {{ background: {LEAK}; border: 1px solid {C['hairline']}; border-radius: 18px; }}
 QFrame[card="tip"] {{ background: rgba(59,130,246,.06); border: 1px dashed rgba(164,201,255,.35); border-radius: 16px; }}
 QFrame[rule="top"] {{ border-top: 1px solid {C['hairline']}; }}
 QFrame[rule="bottom"] {{ border-bottom: 1px solid {C['hairline']}; }}
