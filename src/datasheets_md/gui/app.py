@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 import platformdirs
-from PySide6.QtCore import QLoggingCategory, QPoint, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QByteArray, QLoggingCategory, QPoint, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -853,10 +853,10 @@ class Window(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP_NAME)
-        self.resize(1280, 800)
-        self.setMinimumSize(1100, 680)
+        self.setMinimumSize(960, 600)
         self.setAcceptDrops(True)
         prefs = _prefs()
+        self.place(prefs.get("geometry"))
         self.server = (prefs.get("server") or auth.default_server()).rstrip("/")
         self.me, self.workspaces, self.repo, self.rows, self.entries, self.waiting = None, [], None, [], [], []
         self.worker, self.background = None, []
@@ -1014,7 +1014,22 @@ class Window(QMainWindow):
         self.work.cad.setEnabled(not busy)
         self.update_push_button()
 
+    def place(self, saved):
+        """Where the window was left; the first time, 1100 x 720 centred on the screen, smaller on a small one.
+        Sizes are Qt's logical pixels, so Windows display scaling (125 %, 150 %) is already counted."""
+        if saved and self.restoreGeometry(QByteArray.fromBase64(saved.encode())):
+            screen = QGuiApplication.screenAt(self.frameGeometry().center())
+            if screen and screen.availableGeometry().intersects(self.frameGeometry()):
+                return                      # still on a screen that is plugged in
+        area = (QGuiApplication.primaryScreen() or self.screen()).availableGeometry()
+        width, height = min(1100, int(area.width() * 0.9)), min(720, int(area.height() * 0.9))
+        self.resize(max(width, self.minimumWidth()), max(height, self.minimumHeight()))
+        frame = self.frameGeometry()
+        frame.moveCenter(area.center())
+        self.move(frame.topLeft())
+
     def closeEvent(self, event):
+        _save_prefs(geometry=bytes(self.saveGeometry().toBase64()).decode())
         if self.busy():
             answer = QMessageBox.question(self, APP_NAME, f"{self.job_name} is still running. Quit anyway? "
                                                           "It stops where it is; the next run picks up from there.")
