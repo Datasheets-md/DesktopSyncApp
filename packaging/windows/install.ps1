@@ -24,6 +24,7 @@ param(
     [switch]$Yes,           # remove other dsmd installs without asking
     [switch]$KeepOthers,    # leave other dsmd installs alone
     [switch]$Uninstall,
+    [switch]$NoShortcut,    # the setup makes the Start menu shortcut, with dBsync's AppUserModelID
     [switch]$OdbcDriver     # internal: the elevated half that installs the bundled ODBC driver
 )
 $ErrorActionPreference = 'Stop'
@@ -176,6 +177,7 @@ function Set-UserPath([switch]$Remove) {
 }
 
 function Set-Shortcut {
+    if ($NoShortcut) { return }
     if (-not (Test-Path $Icon)) {
         $local = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'icon.ico' }
         try { if ($local -and (Test-Path $local)) { Copy-Item $local $Icon } else { Invoke-WebRequest $IconUrl -OutFile $Icon -UseBasicParsing } }

@@ -41,9 +41,13 @@ Source: "odbc\*"; DestDir: "{app}\odbc"; Flags: ignoreversion recursesubdirs
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"
 
-; install.ps1 puts dsmd-gui.exe there after the files are copied; uninstall removes the shortcut
+; install.ps1 puts dsmd-gui.exe there after the files are copied; uninstall removes the shortcuts.
+; dBsync sets this AppUserModelID on itself (datasheets_md/gui/app.py APP_ID): a shortcut
+; carrying the same one is where Windows takes the taskbar icon from. Without it the
+; taskbar shows dsmd-gui.exe's, and uv's launcher has none.
 [Icons]
-Name: "{userdesktop}\dBsync"; Filename: "{%USERPROFILE}\.datasheets-md\bin\dsmd-gui.exe"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\icon.ico"; Tasks: desktopicon
+Name: "{userprograms}\dBsync"; Filename: "{%USERPROFILE}\.datasheets-md\bin\dsmd-gui.exe"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\icon.ico"; AppUserModelID: "md.datasheets.dbsync"; Comment: "dBsync, the datasheets.md desktop app"
+Name: "{userdesktop}\dBsync"; Filename: "{%USERPROFILE}\.datasheets-md\bin\dsmd-gui.exe"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\icon.ico"; AppUserModelID: "md.datasheets.dbsync"; Tasks: desktopicon
 
 [Run]
 Filename: "{%USERPROFILE}\.datasheets-md\bin\dsmd-gui.exe"; Description: "Start dBsync"; Flags: postinstall nowait skipifsilent; Check: Installed
@@ -98,7 +102,7 @@ begin
   WizardForm.StatusLabel.Caption := 'Installing dBsync: downloading Python and the app, a minute or two...';
   WizardForm.ProgressGauge.Style := npbstMarquee;
   Succeeded := ExecAndLogOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-    '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\install.ps1') + '" -Yes',
+    '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\install.ps1') + '" -Yes -NoShortcut',
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode, @OnOutput) and (ResultCode = 0);
   WizardForm.ProgressGauge.Style := npbstNormal;
   OutputMemo.Lines.SaveToFile(ExpandConstant('{app}\install.log'));

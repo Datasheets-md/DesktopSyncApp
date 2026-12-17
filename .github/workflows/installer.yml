@@ -122,7 +122,12 @@ jobs:
         run: |
           Start-Process packaging\windows\Output\dsmd-setup-${{ steps.setup.outputs.version }}.exe '/VERYSILENT /SUPPRESSMSGBOXES /TASKS=desktopicon' -Wait
           if (-not (Test-Path "$HOME\.datasheets-md\bin\dsmd-gui.exe")) { throw "no dsmd-gui.exe" }
-          if (-not (Test-Path "$([Environment]::GetFolderPath('Desktop'))\dBsync.lnk")) { throw "no desktop shortcut" }
+          foreach ($dir in [Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('Desktop')) {
+              $link = (New-Object -ComObject Shell.Application).NameSpace($dir).ParseName('dBsync.lnk')
+              if (-not $link) { throw "no dBsync.lnk in $dir" }
+              $id = $link.ExtendedProperty('System.AppUserModel.ID')
+              if ($id -ne 'md.datasheets.dbsync') { throw "$dir\dBsync.lnk has AppUserModelID '$id'" }
+          }
           if (-not (Get-ItemProperty 'HKLM:\SOFTWARE\ODBC\ODBCINST.INI\SQLite3 ODBC Driver' -ErrorAction SilentlyContinue)) { throw "no ODBC driver" }
 
       - uses: actions/upload-artifact@v4
