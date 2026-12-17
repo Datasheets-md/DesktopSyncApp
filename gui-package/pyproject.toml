@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "datasheets-md-gui"
 version = "2.9.4"
-description = "dBsync, the desktop app for datasheets-md (dsmd): installs datasheets-md with the PySide6 GUI"
+description = "The Datasheets.md desktop app for datasheets-md (dsmd): installs datasheets-md with the PySide6 GUI"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"

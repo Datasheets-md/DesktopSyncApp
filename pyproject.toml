@@ -38,7 +38,7 @@ version = { attr = "datasheets_md.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-datasheets_md = ["agents.md", "gui/icon.png"]
+datasheets_md = ["agents.md", "gui/icon.png", "gui/assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

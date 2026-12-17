@@ -1,0 +1,192 @@
+"""Obsidian Kinetic, the datasheets.md design system, in Qt: the colours, the fonts, the icons and one stylesheet.
+
+The values are the system's tokens (--ok-*); the website uses the same ones.
+"""
+import json
+import re
+from functools import cache
+from pathlib import Path
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPalette, QPixmap
+
+ASSETS = Path(__file__).with_name("assets")
+
+C = {
+    "lowest": "#0c0e12", "surface": "#111318", "low": "#1a1c20", "container": "#1e2024",
+    "high": "#282a2e", "highest": "#333539", "bright": "#37393e",
+    "on": "#e2e2e8", "variant": "#c2c6d6",
+    "strong": "rgba(255,255,255,.95)", "body": "rgba(255,255,255,.72)", "secondary": "rgba(255,255,255,.6)",
+    "tertiary": "rgba(255,255,255,.5)",
+    "hairline": "rgba(255,255,255,.06)", "hairline_strong": "rgba(255,255,255,.12)",
+    "primary": "#3b82f6", "primary_strong": "#2563eb", "primary_soft": "#adc6ff", "secondary_blue": "#60a5fa",
+    "azure": "#a4c9ff", "amber": "#ffb95f", "danger": "#ff7a7a", "green": "#65d39a",
+    "selected": "rgba(59,130,246,.16)",
+}
+DISPLAY, BODY, MONO, ICONS = "Space Grotesk", "Inter", "JetBrains Mono", "Material Design Icons"
+CTA = "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #60a5fa, stop:1 #2563eb)"
+
+
+def load_fonts():
+    for path in sorted(ASSETS.glob("*.ttf")):
+        QFontDatabase.addApplicationFont(str(path))
+
+
+@cache
+def _codes():
+    return json.loads((ASSETS / "icons.json").read_text())
+
+
+def glyph(name):
+    return chr(_codes()[name])
+
+
+def icon(name, color=C["azure"], size=20):
+    """An icon from the icon font, drawn at twice the size so it stays sharp on a HiDPI screen."""
+    pixmap = QPixmap(size * 2, size * 2)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    font = QFont(ICONS)
+    font.setPixelSize(size * 2)
+    painter.setFont(font)
+    painter.setPen(QColor(color))
+    painter.drawText(QRectF(0, 0, size * 2, size * 2), Qt.AlignCenter, glyph(name))
+    painter.end()
+    pixmap.setDevicePixelRatio(2)
+    return QIcon(pixmap)
+
+
+def palette():
+    p = QPalette()
+    for role, value in ((QPalette.Window, C["surface"]), (QPalette.Base, C["lowest"]),
+                        (QPalette.AlternateBase, C["low"]), (QPalette.Button, C["container"]),
+                        (QPalette.Text, C["on"]), (QPalette.WindowText, C["on"]), (QPalette.ButtonText, C["on"]),
+                        (QPalette.Highlight, C["primary"]), (QPalette.HighlightedText, "#ffffff"),
+                        (QPalette.ToolTipBase, C["high"]), (QPalette.ToolTipText, C["on"]),
+                        (QPalette.PlaceholderText, "#8c909f"), (QPalette.Link, C["primary_soft"])):
+        p.setColor(role, QColor(value))
+    return p
+
+
+STYLE = f"""
+* {{ font-family: "{BODY}"; font-size: 13px; color: {C['on']}; outline: none; }}
+QMainWindow, QDialog, QWidget#Page {{ background: {C['surface']}; }}
+QToolTip {{ background: {C['high']}; color: {C['on']}; border: 1px solid {C['hairline_strong']};
+            border-radius: 8px; padding: 6px 8px; }}
+
+QMenuBar {{ background: {C['lowest']}; padding: 2px 6px; }}
+QMenuBar::item {{ background: transparent; color: {C['body']}; padding: 6px 10px; border-radius: 8px; }}
+QMenuBar::item:selected {{ background: {C['high']}; color: {C['strong']}; }}
+QMenu {{ background: {C['container']}; border: 1px solid {C['hairline_strong']}; border-radius: 12px; padding: 6px; }}
+QMenu::item {{ padding: 8px 28px 8px 12px; border-radius: 8px; }}
+QMenu::item:selected {{ background: {C['selected']}; }}
+QMenu::item:disabled {{ color: {C['tertiary']}; }}
+QMenu::separator {{ height: 1px; background: {C['hairline']}; margin: 6px 4px; }}
+QMenu::indicator {{ width: 14px; height: 14px; left: 6px; }}
+
+QLabel {{ background: transparent; }}
+QLabel[role="h1"] {{ font-family: "{DISPLAY}"; font-size: 44px; font-weight: 700; color: {C['strong']}; }}
+QLabel[role="h2"] {{ font-family: "{DISPLAY}"; font-size: 30px; font-weight: 700; color: {C['strong']}; }}
+QLabel[role="h3"] {{ font-family: "{DISPLAY}"; font-size: 22px; font-weight: 700; color: {C['strong']}; }}
+QLabel[role="title"] {{ font-family: "{DISPLAY}"; font-size: 15px; font-weight: 600; color: {C['strong']}; }}
+QLabel[role="lead"] {{ font-size: 15px; color: {C['body']}; }}
+QLabel[role="muted"] {{ font-size: 12px; color: {C['secondary']}; }}
+QLabel[role="eyebrow"] {{ font-family: "{DISPLAY}"; font-size: 11px; font-weight: 600; color: {C['secondary']}; }}
+QLabel[role="mono"] {{ font-family: "{MONO}"; font-size: 13px; font-weight: 500; color: {C['strong']}; }}
+QLabel[role="kbd"] {{ font-family: "{MONO}"; font-size: 11px; color: {C['variant']}; background: {C['surface']};
+                      border: 1px solid {C['hairline_strong']}; border-radius: 6px; padding: 2px 6px; }}
+QLabel[role="glyph"] {{ font-family: "{ICONS}"; font-size: 22px; color: {C['azure']}; }}
+QLabel[role="avatar"] {{ font-family: "{DISPLAY}"; font-size: 12px; font-weight: 600; color: {C['primary_soft']};
+                         background: {C['highest']}; border-radius: 16px; }}
+QLabel[role="count"] {{ font-family: "{DISPLAY}"; font-size: 11px; font-weight: 600; color: #ffffff;
+                        background: {C['primary_strong']}; border-radius: 8px; padding: 1px 7px; }}
+QLabel[badge] {{ font-family: "{ICONS}"; font-size: 14px; border-radius: 6px; qproperty-alignment: AlignCenter; }}
+QLabel[badge="mod"] {{ background: rgba(245,158,11,.16); color: {C['amber']}; }}
+QLabel[badge="add"] {{ background: rgba(34,197,94,.16); color: {C['green']}; }}
+QLabel[badge="del"], QLabel[badge="conflict"] {{ background: rgba(255,122,122,.16); color: {C['danger']}; }}
+QLabel[badge="warn"] {{ background: rgba(245,158,11,.16); color: {C['amber']}; }}
+QLabel[badge="info"] {{ background: rgba(164,201,255,.14); color: {C['azure']}; }}
+
+QPushButton {{ font-family: "{DISPLAY}"; font-size: 13px; font-weight: 500; color: {C['variant']};
+               background: transparent; border: 1px solid {C['hairline_strong']}; border-radius: 18px;
+               min-height: 34px; padding: 0 16px; }}
+QPushButton:hover {{ background: {C['high']}; color: {C['strong']}; }}
+QPushButton:disabled {{ color: {C['tertiary']}; border-color: {C['hairline']}; }}
+QPushButton[kind="primary"] {{ background: {CTA}; border: 0; color: #ffffff; font-weight: 600; font-size: 14px;
+                               min-height: 42px; border-radius: 21px; padding: 0 22px; }}
+QPushButton[kind="primary"]:hover {{ background: {C['primary_strong']}; }}
+QPushButton[kind="primary"]:disabled {{ background: {C['high']}; color: {C['tertiary']}; }}
+QPushButton[kind="tab"] {{ border: 0; border-radius: 16px; min-height: 32px; font-size: 14px; font-weight: 600;
+                           color: {C['secondary']}; }}
+QPushButton[kind="tab"]:checked {{ background: {C['highest']}; color: {C['strong']}; }}
+QPushButton[kind="segment"] {{ border: 0; border-right: 1px solid {C['hairline']}; border-radius: 0;
+                               padding: 0; text-align: left; }}
+QPushButton[kind="segment"]:hover, QPushButton[kind="segment"][open="true"] {{ background: {C['container']}; }}
+QPushButton[kind="action"] {{ border: 1px solid {C['hairline']}; border-radius: 16px; background: {C['container']};
+                              color: {C['strong']}; font-size: 15px; font-weight: 600; min-height: 68px;
+                              padding: 0 22px; text-align: left; }}
+QPushButton[kind="action"]:hover {{ border-color: rgba(96,165,250,.35); }}
+QPushButton[kind="action"][primary="true"] {{ background: {CTA}; border: 0; color: #ffffff; }}
+QPushButton[kind="action"]:disabled {{ color: {C['tertiary']}; }}
+QPushButton[kind="avatar"] {{ border: 0; border-radius: 19px; min-height: 38px; max-height: 38px; min-width: 38px;
+                              max-width: 38px; padding: 0; background: {C['highest']}; color: {C['primary_soft']};
+                              font-weight: 600; font-size: 12px; }}
+QPushButton[kind="icon"] {{ min-width: 38px; max-width: 38px; min-height: 38px; max-height: 38px; padding: 0;
+                            border-radius: 19px; }}
+QPushButton[kind="link"] {{ border: 0; padding: 0; min-height: 0; color: {C['primary_soft']}; font-family: "{BODY}"; }}
+QPushButton[kind="link"]:hover {{ background: transparent; color: #ffffff; }}
+
+QLineEdit, QPlainTextEdit[role="field"] {{ background: {C['lowest']}; border: 1px solid {C['hairline_strong']};
+                                           border-radius: 10px; padding: 8px 12px; color: {C['strong']};
+                                           selection-background-color: {C['primary']}; }}
+QLineEdit {{ min-height: 20px; }}
+QLineEdit:focus, QPlainTextEdit[role="field"]:focus {{ border-color: {C['primary']}; }}
+QLineEdit:disabled, QPlainTextEdit[role="field"]:disabled {{ border-color: {C['hairline']}; }}
+QLineEdit[pill="true"] {{ border-radius: 19px; padding-left: 14px; }}
+
+QCheckBox {{ spacing: 10px; color: {C['strong']}; font-size: 14px; }}
+QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 4px; border: 1px solid {C['hairline_strong']};
+                        background: {C['lowest']}; }}
+QCheckBox::indicator:checked {{ background: {C['primary']}; border-color: {C['primary']}; }}
+
+QFrame#Toolbar {{ background: {C['low']}; border-bottom: 1px solid {C['hairline']}; }}
+QFrame#Sidebar {{ background: {C['low']}; border-right: 1px solid {C['hairline']}; }}
+QFrame#Tabs {{ background: {C['container']}; border-radius: 20px; }}
+QFrame[card="true"] {{ background: {C['container']}; border-radius: 16px; }}
+QFrame[card="panel"] {{ background: {C['container']}; border: 1px solid {C['hairline']}; border-radius: 18px; }}
+QFrame[card="tip"] {{ background: rgba(59,130,246,.06); border: 1px dashed rgba(164,201,255,.35); border-radius: 16px; }}
+QFrame[rule="top"] {{ border-top: 1px solid {C['hairline']}; }}
+QFrame[rule="bottom"] {{ border-bottom: 1px solid {C['hairline']}; }}
+QFrame#Banner {{ background: rgba(245,158,11,.10); border-bottom: 1px solid rgba(245,158,11,.25); }}
+QFrame#Banner[level="error"] {{ background: rgba(255,122,122,.10); border-bottom-color: rgba(255,122,122,.3); }}
+QFrame#Popup {{ background: {C['container']}; border: 1px solid {C['hairline_strong']}; border-radius: 16px; }}
+
+QListWidget {{ background: transparent; border: 0; padding: 0 8px; }}
+QListWidget::item {{ border-radius: 12px; margin: 1px 0; }}
+QListWidget::item:hover {{ background: rgba(255,255,255,.03); }}
+QListWidget::item:selected {{ background: {C['selected']}; }}
+QListWidget#Nav::item {{ padding: 10px 12px; border-radius: 18px; color: {C['body']}; font-family: "{DISPLAY}";
+                         font-size: 14px; font-weight: 500; }}
+QListWidget#Nav::item:selected {{ background: {C['highest']}; color: {C['strong']}; }}
+
+QPlainTextEdit#Diff, QPlainTextEdit#Log {{ background: {C['surface']}; border: 0; font-family: "{MONO}";
+                                           font-size: 12px; color: {C['variant']};
+                                           selection-background-color: rgba(59,130,246,.35); }}
+QPlainTextEdit#Log {{ background: {C['lowest']}; border: 1px solid {C['hairline']}; border-radius: 12px; padding: 8px; }}
+
+QScrollArea {{ background: transparent; border: 0; }}
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
+QScrollBar::handle {{ background: {C['highest']}; border-radius: 3px; min-height: 30px; min-width: 30px; }}
+QScrollBar::handle:hover {{ background: {C['bright']}; }}
+QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ background: none;
+                                                                                       width: 0; height: 0; }}
+QStatusBar {{ background: {C['lowest']}; color: {C['secondary']}; border-top: 1px solid {C['hairline']}; }}
+QStatusBar QLabel {{ color: {C['secondary']}; font-size: 12px; }}
+QProgressBar {{ background: {C['high']}; border: 0; border-radius: 2px; max-height: 4px; }}
+QProgressBar::chunk {{ background: {C['primary']}; border-radius: 2px; }}
+QSplitter::handle {{ background: {C['hairline']}; }}
+"""
+# Qt reads an rgba() alpha as 0-255; the tokens are CSS's 0-1.
+STYLE = re.sub(r"rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)",
+               lambda m: f"rgba({m[1]},{m[2]},{m[3]},{round(float(m[4]) * 255)})", STYLE)

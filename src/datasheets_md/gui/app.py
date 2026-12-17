@@ -1,38 +1,76 @@
-"""dBsync: the desktop face of dsmd (Spec 27a 4).
+"""The datasheets.md desktop app: the face of dsmd (Spec 27a 4), laid out like GitHub Desktop.
 
-Every button calls the same `sync` function as the CLI, in a worker thread,
-and the log pane shows the same lines the CLI prints. No logic lives here
-that the CLI does not have.
+Every action calls the same `sync` function as the CLI, in a worker thread, and the activity log
+shows the lines the CLI prints. No logic lives here that the CLI does not have.
 """
 import json
 import os
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 import platformdirs
-from PySide6.QtCore import QLoggingCategory, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QGuiApplication, QIcon
+from PySide6.QtCore import QLoggingCategory, QPoint, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import (
+    QAction,
+    QActionGroup,
+    QColor,
+    QDesktopServices,
+    QFont,
+    QGuiApplication,
+    QIcon,
+    QKeySequence,
+    QPainter,
+    QPalette,
+    QPixmap,
+    QTextCursor,
+    QTextFormat,
+)
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
-    QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QApplication,
+    QButtonGroup,
+    QCheckBox,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLayout,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QSizePolicy,
+    QStackedWidget,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
 )
 
-from . import open_log
 from .. import APP_NAME, __version__, auth, library, sync, update, user_dir
 from ..http import ApiError, Client
 from ..repo import Repo, RepoError
+from . import model, open_log, theme
+from .theme import C, glyph, icon
 
 PREFS = user_dir() / "gui.json"
 LOG = user_dir() / "gui.log"
-APP_ID = "md.datasheets.dbsync"
+APP_ID = "md.datasheets.desktop"
 FROZEN = getattr(sys, "frozen", False)      # PyInstaller binary: no terminal, no venv paths
-
-
-def _resource(name):
-    base = getattr(sys, "_MEIPASS", None)
-    return os.path.join(base, name) if base else str(Path(__file__).with_name(name))
+ICON = Path(__file__).with_name("icon.png")
+REVEAL = {"win32": "Show in Explorer", "darwin": "Reveal in Finder"}.get(sys.platform, "Show in file manager")
+BADGE_GLYPHS = {"mod": "circle-medium", "add": "plus", "del": "minus", "conflict": "alert-outline",
+                "warn": "alert-outline", "info": "information-outline"}
+DIFF_COLOURS = {"add": QColor(34, 197, 94, 26), "del": QColor(255, 122, 122, 26), "hunk": QColor(59, 130, 246, 20)}
+RECENT = 8
 
 
 def _prefs():
@@ -50,6 +88,255 @@ def _save_prefs(**values):
         pass                                # remembered choices only: never block the action
 
 
+def _signed_in(server):
+    return auth.Credentials(server).stored() is not None or bool(os.environ.get("DSMD_TOKEN"))
+
+
+def _open(path_or_url):
+    url = path_or_url if "://" in str(path_or_url) else QUrl.fromLocalFile(str(path_or_url))
+    QDesktopServices.openUrl(QUrl(url) if isinstance(url, str) else url)
+
+
+def _reveal(path):
+    """Show a file selected in the file manager (its folder where the OS cannot select it)."""
+    path = Path(path)
+    if sys.platform == "win32" and path.exists():
+        subprocess.Popen(["explorer", "/select,", str(path)])
+    elif sys.platform == "darwin" and path.exists():
+        subprocess.Popen(["open", "-R", str(path)])
+    else:
+        _open(path if path.is_dir() else path.parent)
+
+
+# ----- small builders --------------------------------------------------------------------------
+
+def label(text="", role=None, wrap=False):
+    w = QLabel(text)
+    if role:
+        w.setProperty("role", role)
+    w.setWordWrap(wrap)
+    return w
+
+
+def glyph_label(name, color=None, size=22):
+    w = label(glyph(name), "glyph")
+    w.setStyleSheet(f"color: {color or C['azure']}; font-size: {size}px;")
+    w.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+    return w
+
+
+def button(text="", kind=None, slot=None, icon_name=None, color=None, size=16):
+    b = QPushButton(text)
+    if kind:
+        b.setProperty("kind", kind)
+    if icon_name:
+        b.setIcon(icon(icon_name, color or C["variant"], size))
+    b.setCursor(Qt.PointingHandCursor)
+    if slot:
+        b.clicked.connect(slot)
+    return b
+
+
+def box(direction, *items, spacing=8, margins=(0, 0, 0, 0), parent=None):
+    """A layout of widgets and layouts; None is a stretch, an int a fixed gap."""
+    layout = (QHBoxLayout if direction == "h" else QVBoxLayout)(parent)
+    layout.setContentsMargins(*margins)
+    layout.setSpacing(spacing)
+    for item in items:
+        if item is None:
+            layout.addStretch(1)
+        elif isinstance(item, int):
+            layout.addSpacing(item)
+        elif isinstance(item, QLayout):
+            layout.addLayout(item)
+        else:
+            layout.addWidget(item)
+    return layout
+
+
+def frame(name=None, **props):
+    f = QFrame()
+    if name:
+        f.setObjectName(name)
+    for key, value in props.items():
+        f.setProperty(key, value)
+    return f
+
+
+def page():
+    w = QWidget()
+    w.setObjectName("Page")
+    return w
+
+
+def badge(kind, tip=""):
+    w = label(glyph(BADGE_GLYPHS[kind]))
+    w.setProperty("badge", kind)
+    w.setFixedSize(20, 20)
+    w.setToolTip(tip)
+    return w
+
+
+def avatar(text, size=32):
+    w = label(text, "avatar")
+    w.setFixedSize(size, size)
+    w.setAlignment(Qt.AlignCenter)
+    w.setStyleSheet(f"border-radius: {size // 2}px;")
+    return w
+
+
+def eyebrow(text):
+    return label(text.upper(), "eyebrow")
+
+
+def passive(*widgets):
+    """Labels drawn inside a button must not take its clicks."""
+    for w in widgets:
+        w.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+
+class Elided(QLabel):
+    """A one-line label that shortens itself with an ellipsis instead of being cut off."""
+
+    def __init__(self, text="", role=None, mode=Qt.ElideMiddle):
+        super().__init__(text)
+        self.mode = mode
+        if role:
+            self.setProperty("role", role)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+
+    def minimumSizeHint(self):
+        return QSize(16, super().minimumSizeHint().height())
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        text = self.fontMetrics().elidedText(self.text(), self.mode, self.contentsRect().width())
+        self.style().drawItemText(painter, self.contentsRect(), Qt.AlignLeft | Qt.AlignVCenter, self.palette(),
+                                  self.isEnabled(), text, QPalette.WindowText)
+
+
+class Row(QWidget):
+    """A list row: an optional widget on the left, a title over a subtitle, an optional widget on the right."""
+
+    def __init__(self, title, sub="", left=None, right=None, title_role="mono", margins=(12, 9, 12, 9)):
+        super().__init__()
+        self.title, self.sub = Elided(title, title_role, Qt.ElideRight), Elided(sub, "muted")
+        self.sub.setVisible(bool(sub))
+        row = box("h", *([left] if left else []), spacing=12, margins=margins, parent=self)
+        row.addLayout(box("v", self.title, self.sub, spacing=3), 1)
+        if right:
+            right.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
+            row.addWidget(right)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+
+
+def add_row(listing, widget, data=None, selectable=True):
+    item = QListWidgetItem(listing)
+    item.setSizeHint(widget.sizeHint())
+    item.setData(Qt.UserRole, data)
+    if not selectable:
+        item.setFlags(Qt.NoItemFlags)
+    listing.setItemWidget(item, widget)
+    return item
+
+
+def list_widget(name=None):
+    w = QListWidget()
+    if name:
+        w.setObjectName(name)
+    w.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+    w.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    return w
+
+
+class Banner(QFrame):
+    """A one-line notice across the window, with an optional action and a close button."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("Banner")
+        self.text = label("", wrap=True)
+        self.action = button("", slot=lambda: self.slot and self.slot())
+        self.slot = None
+        close = button("", "icon", self.hide, "close", C["secondary"])
+        close.setToolTip("Dismiss")
+        box("h", self.text, self.action, close, spacing=12, margins=(20, 8, 12, 8), parent=self)
+        self.hide()
+
+    def show_message(self, text, level="notice", action=None, slot=None):
+        self.setProperty("level", level)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.text.setText(text)
+        self.action.setText(action or "")
+        self.action.setVisible(bool(action))
+        self.slot = slot
+        self.show()
+
+
+class Segment(QPushButton):
+    """A toolbar button: icon, a small caption over a value, a subtitle, and a chevron when it opens a menu."""
+
+    def __init__(self, icon_name, width, chevron=True):
+        super().__init__()
+        self.setProperty("kind", "segment")
+        self.setFixedWidth(width)
+        self.setCursor(Qt.PointingHandCursor)
+        self.caption, self.value, self.sub = eyebrow(""), label("", "title"), label("", "muted")
+        lead = glyph_label(icon_name)
+        row = box("h", lead, spacing=12, margins=(20, 0, 16, 0), parent=self)
+        row.addLayout(box("v", self.caption, self.value, self.sub, spacing=3), 1)
+        passive(lead, self.caption, self.value, self.sub)
+        if chevron:
+            tail = glyph_label("chevron-down", C["secondary"], 20)
+            row.addWidget(tail)
+            passive(tail)
+        self.setMinimumHeight(64)
+
+    def show_text(self, caption, value, sub=""):
+        self.caption.setText(caption.upper())
+        self.caption.setVisible(bool(caption))
+        self.value.setText(value)
+        self.sub.setText(sub)
+        self.sub.setVisible(bool(sub))
+
+    def set_open(self, opened):
+        self.setProperty("open", opened)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+
+class DiffView(QPlainTextEdit):
+    """A unified diff with old and new line numbers, added and removed lines tinted."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("Diff")
+        self.setReadOnly(True)
+        self.setLineWrapMode(QPlainTextEdit.NoWrap)
+        font = QFont(theme.MONO)
+        font.setPixelSize(12)
+        self.setFont(font)
+        self.setViewportMargins(0, 8, 0, 8)
+
+    def show_rows(self, rows):
+        sign = {"add": "+", "del": "-", "same": " "}
+        lines = [f"{'':>11}  {text}" if kind == "hunk" else f"{old!s:>5} {new!s:>5}  {sign[kind]} {text}"
+                 for kind, old, new, text in rows]
+        self.setPlainText("\n".join(lines) or "No difference in the text.")
+        selections, doc = [], self.document()
+        for number, (kind, *_) in enumerate(rows):
+            if kind in DIFF_COLOURS:
+                sel = QTextEdit.ExtraSelection()
+                sel.format.setBackground(DIFF_COLOURS[kind])
+                sel.format.setProperty(QTextFormat.FullWidthSelection, True)
+                if kind == "hunk":
+                    sel.format.setForeground(QColor(C["azure"]))
+                sel.cursor = QTextCursor(doc.findBlockByNumber(number))
+                selections.append(sel)
+        self.setExtraSelections(selections)
+
+
 class Worker(QThread):
     line = Signal(str)
     done = Signal(object)
@@ -62,186 +349,674 @@ class Worker(QThread):
     def run(self):
         try:
             self.done.emit(self.job(self.line.emit))
-        except (ApiError, RepoError, auth.AuthError) as exc:
+        except (ApiError, RepoError, auth.AuthError, update.UpdateError) as exc:
             self.failed.emit(str(exc))
         except Exception as exc:  # the window must survive anything a job raises
             self.failed.emit(f"{type(exc).__name__}: {exc}")
 
 
-class Window(QWidget):
+# ----- the pages -------------------------------------------------------------------------------
+
+class SignInPage(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.setObjectName("Page")
+        logo = QLabel()
+        logo.setPixmap(QPixmap(str(theme.ASSETS / "logo.png")).scaled(72, 72, Qt.KeepAspectRatio,
+                                                                       Qt.SmoothTransformation))
+        title = label("Welcome to datasheets.md", "h1", wrap=True)
+        lead = label("Keep a folder on your computer in step with a datasheets.md workspace: datasheets, "
+                     "original PDFs, parameters and a ready-to-use CAD library.", "lead", wrap=True)
+        self.sign_in = button("Sign in to datasheets.md  ", "primary", win.do_sign_in, "open-in-new", "#ffffff")
+        self.sign_in.setLayoutDirection(Qt.RightToLeft)
+        create = button("Create an account", slot=win.do_create_account)
+        create.setMinimumHeight(42)
+        note = label("Sign-in opens in your browser, so the app never sees your password.", "muted", wrap=True)
+        self.server = label("", "mono")
+        self.server.setStyleSheet(f"color: {C['variant']}; font-weight: 400;")
+        rule = frame(rule="top")
+        server_row = box("h", glyph_label("server-outline", C["secondary"], 18), label("Server", "muted"),
+                         self.server, button("Change", "link", win.do_change_server), None, spacing=10)
+        rule.setLayout(box("v", server_row, margins=(0, 18, 0, 0)))
+        left = QWidget()
+        left.setFixedWidth(540)
+        box("v", None, logo, 12, eyebrow("Desktop app"), title, lead, 12,
+            box("h", self.sign_in, create, None, spacing=12), note, 16, rule, None, spacing=14, parent=left)
+        cards = []
+        for name, head, text in (("file-document-outline", "Datasheets as text",
+                                  "A digitised datasheet.md beside every original PDF."),
+                                 ("chip", "A CAD library that stays current",
+                                  "Symbols, footprints and 3D models for KiCad or Altium."),
+                                 ("swap-vertical", "Pull and push, like git",
+                                  "Edit locally, then push your fixes back to the workspace.")):
+            card = frame(card="true")
+            box("h", glyph_label(name, size=28), box("v", label(head, "title"), label(text, "muted", wrap=True),
+                                                    spacing=4), spacing=16, margins=(24, 20, 24, 20), parent=card)
+            cards.append(card)
+        box("h", left, 72, box("v", None, *cards, None, spacing=14), spacing=0, margins=(96, 0, 96, 0), parent=self)
+
+    def set_server(self, server):
+        self.server.setText(server.split("://", 1)[-1])
+
+    def set_waiting(self, waiting):
+        self.sign_in.setText("Waiting for your browser..." if waiting else "Sign in to datasheets.md  ")
+        self.sign_in.setEnabled(not waiting)
+
+
+class StartPage(QWidget):
+    """Let's get started: the workspaces on the server, and how to get one onto this computer."""
+
+    def __init__(self, win):
+        super().__init__()
+        self.setObjectName("Page")
+        self.win = win
+        self.avatar = avatar("?")
+        self.who = label("", "muted")
+        self.back = button("Back to the working copy", slot=win.show_work)
+        chip = frame(card="true")
+        chip.setStyleSheet("QFrame { border-radius: 22px; }")
+        box("h", self.avatar, self.who, spacing=10, margins=(6, 6, 16, 6), parent=chip)
+        header = box("h", box("v", label("Let's get started", "h1"),
+                              label("Clone a datasheets.md workspace to a folder on this computer, "
+                                    "or open one you already have.", "lead", wrap=True), spacing=10),
+                     None, box("v", chip, self.back, None, spacing=10), spacing=24)
+        self.filter = QLineEdit(placeholderText="Filter your workspaces")
+        self.filter.setProperty("pill", True)
+        self.filter.addAction(icon("magnify", C["secondary"], 18), QLineEdit.LeadingPosition)
+        self.filter.textChanged.connect(self.apply_filter)
+        refresh = button("", "icon", win.refresh_account, "refresh", C["variant"], 20)
+        refresh.setToolTip("Refresh the list")
+        self.list = list_widget()
+        self.list.setStyleSheet("QListWidget { padding: 0; }")
+        self.list.currentItemChanged.connect(lambda *_: self.update_actions())
+        self.list.itemDoubleClicked.connect(lambda *_: self.primary.click())
+        self.empty = label("", "muted", wrap=True)
+        left = box("v", box("h", self.filter, refresh, spacing=10), 8, eyebrow("Your workspaces"), self.list,
+                   self.empty, spacing=8)
+        self.primary = button("", "action", self.do_primary, "download-outline", "#ffffff", 24)
+        self.primary.setProperty("primary", True)
+        create = button("Create a new workspace on datasheets.md...", "action", win.do_create_workspace,
+                        "plus", C["azure"], 24)
+        local = button("Open a working copy already on this computer...", "action", win.do_open_folder,
+                       "folder-open-outline", C["azure"], 24)
+        tip = frame(card="tip")
+        tip_text = label("<b>Tip</b>&nbsp; Drop a working copy folder onto this window to open it.", "lead",
+                         wrap=True)
+        box("h", glyph_label("lightbulb-on-outline", C["amber"]), tip_text, spacing=14, margins=(22, 18, 22, 18),
+            parent=tip)
+        right = QWidget()
+        right.setFixedWidth(500)
+        box("v", self.primary, create, local, None, tip, spacing=12, parent=right)
+        outer = box("v", header, 32, spacing=0, margins=(72, 48, 72, 40), parent=self)
+        outer.addLayout(box("h", left, 40, right, spacing=0), 1)
+
+    def show_workspaces(self, workspaces, local):
+        """`local`: {workspace id: working copy folder} for the server's workspaces already on this computer."""
+        current = self.selected()
+        self.list.clear()
+        for w in workspaces:
+            on_disk = local.get(w["id"])
+            meta = "On this computer" if on_disk else (w.get("user_role") or "").capitalize()
+            if w.get("is_default"):
+                meta += " · default"
+            row = Row(w.get("name") or str(w["id"]), "", glyph_label("database-outline" if on_disk else
+                                                                    "cloud-outline", C["secondary"], 20),
+                      label(meta, "muted"), title_role="title", margins=(14, 12, 14, 12))
+            item = add_row(self.list, row, {**w, "local": on_disk})
+            if current and current["id"] == w["id"]:
+                self.list.setCurrentItem(item)
+        if self.list.currentItem() is None and self.list.count():
+            self.list.setCurrentRow(0)
+        self.empty.setText("" if workspaces else "No workspaces yet. Create one on datasheets.md, then refresh.")
+        self.apply_filter()
+        self.update_actions()
+
+    def selected(self):
+        item = self.list.currentItem()
+        return item.data(Qt.UserRole) if item else None
+
+    def apply_filter(self):
+        text = self.filter.text().strip().lower()
+        for i in range(self.list.count()):
+            item = self.list.item(i)
+            item.setHidden(bool(text) and text not in (item.data(Qt.UserRole).get("name") or "").lower())
+
+    def update_actions(self):
+        w = self.selected()
+        self.primary.setEnabled(w is not None)
+        if not w:
+            self.primary.setText("Clone a workspace to this computer...")
+        elif w["local"]:
+            self.primary.setText(f"Open {w.get('name')}")
+        else:
+            self.primary.setText(f"Clone {w.get('name')} to this computer...")
+        self.back.setVisible(self.win.repo is not None)
+
+    def do_primary(self):
+        w = self.selected()
+        if w and w["local"]:
+            self.win.open_folder(w["local"])
+        elif w:
+            self.win.do_clone(w)
+
+
+class WorkPage(QWidget):
+    """The working copy: toolbar, Changes and History on the left, the selected change or entry on the right."""
+
+    def __init__(self, win):
+        super().__init__()
+        self.setObjectName("Page")
+        self.win = win
+        # toolbar
+        self.workspace = Segment("database-outline", 340)
+        self.cad = Segment("chip", 310)
+        self.pull = Segment("arrow-down-circle-outline", 300, chevron=False)
+        self.workspace.clicked.connect(win.show_switcher)
+        self.cad.clicked.connect(win.show_cad_menu)
+        self.pull.clicked.connect(win.do_pull)
+        toolbar = frame("Toolbar")
+        toolbar.setFixedHeight(64)
+        box("h", self.workspace, self.cad, self.pull, None, spacing=0, parent=toolbar)
+        self.notice = Banner()
+
+        # sidebar: tabs
+        self.tab_changes = button("", "tab")
+        self.tab_history = button("History", "tab")
+        self.tab_label, self.count = label("Changes"), label("0", "count")
+        self.tab_label.setStyleSheet("font-family: 'Space Grotesk'; font-size: 14px; font-weight: 600;")
+        passive(self.tab_label, self.count)
+        box("h", None, self.tab_label, self.count, None, spacing=8, parent=self.tab_changes)
+        tabs_group = QButtonGroup(self)
+        for i, tab in enumerate((self.tab_changes, self.tab_history)):
+            tab.setCheckable(True)
+            tabs_group.addButton(tab, i)
+        self.tab_changes.setChecked(True)
+        tabs_group.idClicked.connect(self.show_tab)
+        tabs = frame("Tabs")
+        box("h", self.tab_changes, self.tab_history, spacing=0, margins=(4, 4, 4, 4), parent=tabs)
+
+        # sidebar: changes
+        self.filter = QLineEdit(placeholderText="Filter changed files")
+        self.filter.setProperty("pill", True)
+        self.filter.addAction(icon("magnify", C["secondary"], 18), QLineEdit.LeadingPosition)
+        self.filter.textChanged.connect(self.apply_filter)
+        self.summary_line = label("", "muted")
+        heading = frame(rule="bottom")
+        box("h", self.summary_line, margins=(20, 8, 20, 10), parent=heading)
+        self.changes = list_widget()
+        self.changes.currentItemChanged.connect(lambda *_: win.show_selected_change())
+        self.avatar = button("?", "avatar", win.show_account_menu)
+        self.message = QLineEdit(placeholderText="Summary (required)")
+        self.message.textChanged.connect(lambda: win.update_push_button())
+        self.description = QPlainTextEdit(placeholderText="Description (optional)")
+        self.description.setProperty("role", "field")
+        self.description.setFixedHeight(68)
+        self.push = button("", "primary", win.do_push, "arrow-up-circle-outline", "#ffffff", 18)
+        push_card = frame(card="true")
+        box("v", eyebrow("Summary"), box("h", self.avatar, self.message, spacing=8), self.description, 4, self.push,
+            spacing=8, margins=(16, 16, 16, 16), parent=push_card)
+        push_card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        changes_panel = QWidget()
+        box("v", box("v", self.filter, margins=(16, 0, 16, 10)), heading, 6, self.changes,
+            box("v", push_card, margins=(12, 6, 12, 12)), spacing=0, parent=changes_panel)
+
+        # sidebar: history
+        self.history = list_widget()
+        self.history.currentItemChanged.connect(lambda *_: win.show_selected_entry())
+        self.history_note = label("", "muted", wrap=True)
+        history_panel = QWidget()
+        box("v", self.history, box("v", self.history_note, margins=(20, 8, 20, 16)), spacing=0, parent=history_panel)
+
+        self.side = QStackedWidget()
+        self.side.addWidget(changes_panel)
+        self.side.addWidget(history_panel)
+        sidebar = frame("Sidebar")
+        sidebar.setFixedWidth(340)
+        box("v", box("v", tabs, margins=(16, 16, 16, 12)), self.side, spacing=0, parent=sidebar)
+
+        # main: one changed file
+        self.file_badge = badge("mod")
+        self.file_path, self.file_stats = Elided("", "mono"), label("", "muted")
+        self.pdf = button("Original PDF", slot=win.do_open_pdf, icon_name="file-pdf-box")
+        self.edit = button("Open in editor", slot=win.do_open_in_editor, icon_name="pencil-outline")
+        self.reveal = button(REVEAL, slot=win.do_reveal_file, icon_name="folder-outline")
+        file_head = frame(rule="bottom")
+        file_head.setFixedHeight(60)
+        head = box("h", self.file_badge, spacing=12, margins=(20, 0, 20, 0), parent=file_head)
+        head.addWidget(self.file_path, 1)
+        for w in (self.file_stats, 8, self.pdf, self.edit, self.reveal):
+            head.addSpacing(w) if isinstance(w, int) else head.addWidget(w)
+        self.diff = DiffView()
+        file_view = QWidget()
+        box("v", file_head, self.diff, spacing=0, parent=file_view)
+
+        # main: no local changes
+        self.empty_text = label("", "lead", wrap=True)
+        panel = frame(card="panel")
+        panel_rows = []
+        for title, key, text, slot, primary in (
+                ("Pull the latest from datasheets.md", "Ctrl+Shift+P", "Pull", win.do_pull, True),
+                ("Open the CAD library folder", "Ctrl+Shift+L", "Open library/", win.do_open_library, False),
+                ("View the files of the working copy", "Ctrl+Shift+F", REVEAL, win.do_reveal_root, False),
+                ("Open the workspace on datasheets.md", "Ctrl+Shift+G", "View on datasheets.md", win.do_open_web,
+                 False)):
+            keys = box("h", label("Workspace menu or", "muted"),
+                       *[label(k, "kbd") for k in QKeySequence(key).toString(QKeySequence.NativeText).split("+")],
+                       None, spacing=4)
+            action = button(text, "primary" if primary else None, slot)
+            row = frame(**({"rule": "top"} if panel_rows else {}))
+            box("h", box("v", label(title, "title"), keys, spacing=6), None, action, spacing=20,
+                margins=(24, 18, 24, 18), parent=row)
+            panel_rows.append(row)
+        box("v", *panel_rows, spacing=0, parent=panel)
+        column = QWidget()
+        column.setMaximumWidth(680)
+        box("v", label("No local changes", "h2"), self.empty_text, 10, panel, spacing=12, parent=column)
+        empty_view = QWidget()
+        box("h", None, box("v", None, column, None), None, margins=(40, 40, 40, 40), parent=empty_view)
+
+        # main: one history entry
+        self.entry_title, self.entry_meta = label("", "h3", wrap=True), label("", "muted")
+        self.entry_open = button("View part on datasheets.md", slot=win.do_open_entry_part, icon_name="open-in-new")
+        self.entry_body = label("", "lead", wrap=True)
+        self.entry_body.setAlignment(Qt.AlignTop)
+        self.entry_body.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        entry_head = frame(rule="bottom")
+        box("h", box("v", self.entry_title, self.entry_meta, spacing=8), None, self.entry_open, spacing=16,
+            margins=(28, 24, 28, 20), parent=entry_head)
+        entry_view = QWidget()
+        box("v", entry_head, box("v", eyebrow("What changed"), self.entry_body, None, spacing=12,
+                                 margins=(28, 20, 28, 20)), spacing=0, parent=entry_view)
+
+        self.main = QStackedWidget()
+        for view in (file_view, empty_view, entry_view):
+            self.main.addWidget(view)
+        self.file_view, self.empty_view, self.entry_view = file_view, empty_view, entry_view
+        box("v", toolbar, self.notice, box("h", sidebar, self.main, spacing=0), spacing=0, parent=self)
+
+    def show_tab(self, index):
+        self.side.setCurrentIndex(index)
+        self.tab_changes.setChecked(index == 0)
+        self.tab_history.setChecked(index == 1)
+        self.win.show_selected_change() if index == 0 else self.win.load_history()
+
+    def apply_filter(self):
+        text = self.filter.text().strip().lower()
+        for i in range(self.changes.count()):
+            item = self.changes.item(i)
+            row = item.data(Qt.UserRole)
+            item.setHidden(bool(text) and text not in row["path"].lower())
+
+
+class WorkspacePopup(QFrame):
+    """The workspace switcher under the toolbar's first button: working copies here, then the server's."""
+
+    def __init__(self, win, entries):
+        super().__init__(win, Qt.Popup)
+        self.setObjectName("Popup")
+        self.setFixedWidth(420)
+        self.win = win
+        self.filter = QLineEdit(placeholderText="Filter workspaces")
+        self.filter.setProperty("pill", True)
+        self.filter.addAction(icon("magnify", C["secondary"], 18), QLineEdit.LeadingPosition)
+        self.filter.textChanged.connect(self.apply_filter)
+        self.list = list_widget()
+        self.list.setStyleSheet("QListWidget { padding: 0; }")
+        self.list.itemClicked.connect(self.pick)
+        for heading, rows in entries:
+            if not rows:
+                continue
+            add_row(self.list, box_widget(eyebrow(heading), margins=(12, 12, 12, 6)), None, selectable=False)
+            for row in rows:
+                mark = "check" if row.get("current") else row["icon"]
+                widget = Row(row["name"], row["sub"], glyph_label(mark, C["azure"], 20), title_role="title",
+                             margins=(12, 9, 12, 9))
+                widget.sub.setProperty("role", "mono")
+                widget.sub.setStyleSheet(f"font-size: 11px; font-weight: 400; color: {C['secondary']};")
+                add_row(self.list, widget, row)
+        self.list.setFixedHeight(min(380, sum(self.list.sizeHintForRow(i) + 2 for i in range(self.list.count())) + 4))
+        footer = frame(rule="top")
+        box("h", button("Clone workspace", slot=self.closing(win.show_start), icon_name="download-outline"),
+            button("Open folder", slot=self.closing(win.do_open_folder), icon_name="folder-open-outline"),
+            spacing=8, margins=(0, 14, 0, 0), parent=footer)
+        box("v", self.filter, self.list, footer, spacing=8, margins=(16, 16, 16, 16), parent=self)
+
+    def closing(self, slot):
+        return lambda: (self.close(), slot())
+
+    def pick(self, item):
+        row = item.data(Qt.UserRole)
+        if row:
+            self.close()
+            self.win.open_folder(row["folder"]) if row.get("folder") else self.win.do_clone(row["workspace"])
+
+    def apply_filter(self):
+        text = self.filter.text().strip().lower()
+        for i in range(self.list.count()):
+            row = self.list.item(i).data(Qt.UserRole)
+            self.list.item(i).setHidden(bool(text) and (row is None or text not in row["name"].lower()))
+
+
+def box_widget(*items, margins=(0, 0, 0, 0)):
+    w = QWidget()
+    w.setAttribute(Qt.WA_TranslucentBackground)
+    box("h", *items, margins=margins, parent=w)
+    return w
+
+
+class Options(QDialog):
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.setWindowTitle("Options")
+        self.resize(760, 560)
+        nav = list_widget("Nav")
+        nav.setFixedWidth(200)
+        for name, glyph_name in (("Account", "account-circle-outline"), ("Pull", "arrow-down-circle-outline"),
+                                 ("Updates", "cog-outline")):
+            QListWidgetItem(icon(glyph_name, C["variant"], 18), name, nav)
+        nav_frame = frame("Sidebar")
+        nav_frame.setFixedWidth(216)
+        box("v", nav, margins=(8, 16, 8, 16), parent=nav_frame)
+        pages = QStackedWidget()
+        nav.currentRowChanged.connect(pages.setCurrentIndex)
+
+        me = win.me or {}
+        account = frame(card="true")
+        account.setStyleSheet(f"QFrame {{ background: {C['high']}; }}")
+        signed = _signed_in(win.server)
+        box("h", avatar(model.initials(me) if me else "?", 40),
+            box("v", label(model.display_name(me) if me else "Not signed in", "title"),
+                label(me.get("email") or "", "muted"), spacing=4), None,
+            button("Sign out", slot=lambda: (self.reject(), win.do_sign_out())) if signed else
+            button("Sign in", slot=lambda: (self.reject(), win.do_sign_in())),
+            spacing=14, margins=(16, 14, 16, 14), parent=account)
+        self.server = QLineEdit(win.server)
+        self.server.setFont(QFont(theme.MONO))
+        pages.addWidget(self.section(eyebrow("Account"), account, 6, label("Server", "muted"), self.server,
+                                     label("The datasheets.md server to sign in to. Changing it signs you in "
+                                           "there.", "muted", wrap=True)))
+
+        self.toggles = {}
+        cfg = win.repo.config() if win.repo else {}
+        pull_rows = [eyebrow("What to pull")]
+        for key, title, text in (("markdown", "Markdown datasheets",
+                                  "The digitised datasheet of every part, as datasheet.md."),
+                                 ("pdf", "PDF datasheets", "The original manufacturer PDFs. The largest part of a pull."),
+                                 ("sqlite", "SQLite database",
+                                  "Parameters for every part, for your CAD tool's database library.")):
+            check = QCheckBox(title)
+            check.setChecked(cfg.get(key, True))
+            check.setEnabled(win.repo is not None)
+            self.toggles[key] = check
+            hint = label(text, "muted", wrap=True)
+            hint.setContentsMargins(26, 0, 0, 8)
+            pull_rows += [check, hint]
+        if not win.repo:
+            pull_rows.append(label("Open a working copy to choose what it pulls.", "muted"))
+        pages.addWidget(self.section(*pull_rows))
+
+        self.check_result = label("", "muted", wrap=True)
+        log_path = label(f"Activity log: {LOG}", "muted", wrap=True)
+        log_path.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        pages.addWidget(self.section(eyebrow("Version"), label(f"{APP_NAME} {__version__}", "title"),
+                                     box("h", button("Check for updates", slot=self.check), None), self.check_result,
+                                     16, eyebrow("Activity"), box("h", button("Show activity log",
+                                                                              slot=win.show_log), None), log_path))
+        nav.setCurrentRow(0)
+        save = button("Save", "primary", self.save)
+        footer = frame(rule="top")
+        box("h", None, button("Cancel", slot=self.reject), save, spacing=10, margins=(24, 14, 24, 14), parent=footer)
+        box("v", box("h", nav_frame, pages, spacing=0), footer, spacing=0, parent=self)
+
+    def section(self, *items):
+        w = QWidget()
+        box("v", *items, None, spacing=10, margins=(32, 24, 32, 24), parent=w)
+        return w
+
+    def check(self):
+        self.check_result.setText("Checking...")
+
+        def done(latest):
+            self.check_result.setText(f"{latest} is available; the banner at the top updates the app." if latest
+                                      else "You have the latest version.")
+            self.win.show_update(latest)
+        self.win.run_background(lambda say: update.available(), done)
+
+    def save(self):
+        if self.win.repo:
+            self.win.repo.set_config(**{key: box_.isChecked() for key, box_ in self.toggles.items()})
+        server = self.server.text().strip().rstrip("/")
+        self.accept()
+        if server and server != self.win.server:
+            self.win.set_server(server)
+
+
+class LogDialog(QDialog):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Activity log")
+        self.resize(820, 480)
+        self.text = QPlainTextEdit()
+        self.text.setObjectName("Log")
+        self.text.setReadOnly(True)
+        font = QFont(theme.MONO)
+        font.setPixelSize(12)
+        self.text.setFont(font)
+        box("v", self.text, margins=(16, 16, 16, 16), parent=self)
+
+
+# ----- the window ------------------------------------------------------------------------------
+
+class Window(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"{APP_NAME} {__version__}")
-        self.resize(720, 640)
+        self.setWindowTitle(APP_NAME)
+        self.resize(1280, 800)
+        self.setMinimumSize(1100, 680)
+        self.setAcceptDrops(True)
         prefs = _prefs()
-        self.repo = None
-        self.worker = None
+        self.server = (prefs.get("server") or auth.default_server()).rstrip("/")
+        self.me, self.workspaces, self.repo, self.rows, self.entries = None, [], None, [], []
+        self.worker, self.background = None, []
+        self.latest, self.updated_to = None, None
+        self.started, self.last_line, self.job_name = 0.0, "", ""
 
-        self.server = QLineEdit(prefs.get("server") or auth.default_server())
-        self.who = QLabel("Not signed in")
-        self.sign_in = QPushButton("Sign in")
-        self.sign_out = QPushButton("Sign out")
-        self.workspace = QComboBox()
-        self.folder = QLineEdit(prefs.get("folder", ""))
-        browse = QPushButton("Browse...")
-        self.open_button = QPushButton("Clone / Open")
-        self.toggles = {key: QCheckBox(text) for key, text in
-                        (("markdown", "Markdown datasheets"), ("pdf", "PDF datasheets"), ("sqlite", "SQLite database"))}
-        self.cad = QComboBox()           # dsmd.toml's `cad`, as item data
-        self.pull_button = QPushButton("Pull")
-        self.push_button = QPushButton("Push...")
-        self.status_tree = QTreeWidget()
-        self.status_tree.setHeaderLabels(["Part", "File", "State"])
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
+        self.log = LogDialog(self)
+        self.alert = Banner()
+        self.signin, self.start, self.work = SignInPage(self), StartPage(self), WorkPage(self)
+        self.pages = QStackedWidget()
+        for p in (self.signin, self.start, self.work):
+            self.pages.addWidget(p)
+        central = QWidget()
+        box("v", self.alert, self.pages, spacing=0, parent=central)
+        self.setCentralWidget(central)
+
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)            # no total known: a moving bar that says "alive"
-        self.progress.setTextVisible(False)
-        self.progress.setMaximumWidth(160)
-        self.busy_label = QLabel()
+        self.progress.setFixedWidth(140)
+        self.busy_label = label()
+        self.statusBar().addWidget(self.progress)
+        self.statusBar().addWidget(self.busy_label, 1)
+        self.statusBar().hide()
         self.timer = QTimer(self, interval=1000, timeout=self.tick)
-        self.started, self.last_line = 0.0, ""
-        # The once-a-day check the CLI prints after every command, as a bar over the window.
-        self.update_label = QLabel()
-        self.update_label.setWordWrap(True)
-        self.update_button = QPushButton("Update now")
-        self.update_bar = QWidget()
-        bar = QHBoxLayout(self.update_bar)
-        bar.setContentsMargins(0, 0, 0, 0)
-        bar.addWidget(self.update_label, 1)
-        bar.addWidget(self.update_button)
-        self.update_bar.hide()
-        self.checker, self.latest, self.updated_to = None, None, None
+        QTimer(self, interval=60_000, timeout=self.show_pull_time).start()
+        self.build_menus()
 
-        form = QFormLayout()
-        form.addRow("Server", self.server)
-        account = QHBoxLayout()
-        for w in (self.who, self.sign_in, self.sign_out):
-            account.addWidget(w)
-        form.addRow("Account", account)
-        form.addRow("Workspace", self.workspace)
-        folder_row = QHBoxLayout()
-        for w in (self.folder, browse, self.open_button):
-            folder_row.addWidget(w)
-        form.addRow("Folder", folder_row)
-        toggle_row = QHBoxLayout()
-        for box in self.toggles.values():
-            toggle_row.addWidget(box)
-        form.addRow("Pull", toggle_row)
-        form.addRow("CAD library", self.cad)
-        actions = QHBoxLayout()
-        actions.addWidget(self.pull_button)
-        actions.addWidget(self.push_button)
-        layout = QVBoxLayout(self)
-        layout.addWidget(self.update_bar)
-        layout.addLayout(form)
-        layout.addLayout(actions)
-        busy = QHBoxLayout()
-        busy.addWidget(self.progress)
-        busy.addWidget(self.busy_label, 1)
-        layout.addLayout(busy)
-        layout.addWidget(QLabel("Local changes"))
-        layout.addWidget(self.status_tree, 2)
-        layout.addWidget(QLabel("Log"))
-        layout.addWidget(self.log, 1)
+        self.signin.set_server(self.server)
+        folder = prefs.get("folder")
+        if _signed_in(self.server):
+            self.refresh_account()
+            if folder and (Path(folder) / ".dsmd").is_dir():
+                self.open_folder(folder)
+            else:
+                self.show_start()
+        else:
+            self.pages.setCurrentWidget(self.signin)
+        self.update_actions()
+        self.check_update()
 
-        self.sign_in.clicked.connect(self.do_sign_in)
-        self.sign_out.clicked.connect(self.do_sign_out)
-        browse.clicked.connect(self.do_browse)
-        self.open_button.clicked.connect(self.do_open)
-        self.pull_button.clicked.connect(self.do_pull)
-        self.push_button.clicked.connect(self.do_push)
-        self.update_button.clicked.connect(self.do_update)
-        for key, box in self.toggles.items():
-            box.toggled.connect(lambda checked, key=key: self.repo and self.repo.set_config(**{key: checked}))
-        self.cad.activated.connect(lambda index: self.repo and self.repo.set_config(cad=self.cad.itemData(index)))
+    # ----- menus -----------------------------------------------------------------------------------
 
-        self.refresh_account()
-        if self.folder.text() and (Path(self.folder.text()) / ".dsmd").is_dir():
-            self.do_open()
-        self.update_buttons()
+    def build_menus(self):
+        def act(menu, text, slot, keys=None, repo=False):
+            action = QAction(text, self)
+            action.triggered.connect(slot)
+            if keys:
+                action.setShortcut(QKeySequence(keys))
+            menu.addAction(action)
+            if repo:
+                self.repo_actions.append(action)
+            return action
 
-    # ----- helpers ---------------------------------------------------------------
+        self.repo_actions = []
+        bar = self.menuBar()
+        file = bar.addMenu("&File")
+        act(file, "Options...", self.show_options, "Ctrl+,")
+        self.sign_out_action = act(file, "Sign out", self.do_sign_out)
+        file.addSeparator()
+        act(file, "Quit", self.close, "Ctrl+Q")
+        ws = bar.addMenu("&Workspace")
+        act(ws, "Switch workspace...", self.show_switcher, "Ctrl+T")
+        act(ws, "Clone a workspace...", self.show_start, "Ctrl+Shift+O")
+        act(ws, "Open a working copy...", self.do_open_folder, "Ctrl+O")
+        ws.addSeparator()
+        act(ws, "Pull", self.do_pull, "Ctrl+Shift+P", repo=True)
+        act(ws, REVEAL, self.do_reveal_root, "Ctrl+Shift+F", repo=True)
+        act(ws, "View on datasheets.md", self.do_open_web, "Ctrl+Shift+G", repo=True)
+        act(ws, "Open the CAD library folder", self.do_open_library, "Ctrl+Shift+L", repo=True)
+        ws.addSeparator()
+        act(ws, "Discard changes to the selected file...", self.do_restore, repo=True)
+        help_ = bar.addMenu("&Help")
+        act(help_, "Activity log", self.show_log, "Ctrl+Shift+A")
+        act(help_, "datasheets.md website", lambda: _open(model.web_origin(self.server)))
+        act(help_, f"About {APP_NAME}", lambda: QMessageBox.about(
+            self, APP_NAME, f"<b>{APP_NAME}</b> {__version__}<br>The desktop app of dsmd: a working copy of "
+                            "your datasheets.md workspace.<br><br>The same engine as the <code>dsmd</code> command."))
 
-    def server_url(self):
-        return self.server.text().strip().rstrip("/")
+    # ----- jobs ------------------------------------------------------------------------------------
 
-    def client(self, workspace_id=None):
-        return Client(self.server_url(), auth.Credentials(self.server_url()), workspace_id)
+    def client(self, workspace_id=None, server=None):
+        server = server or self.server
+        return Client(server, auth.Credentials(server), workspace_id)
+
+    def repo_client(self):
+        return self.client(self.repo.state["workspace_id"], self.repo.state["server"])
 
     def say(self, text):
-        self.log.appendPlainText(text)
-        self.last_line = text.strip()
+        self.log.text.appendPlainText(text)
+        self.last_line = text.strip().splitlines()[-1] if text.strip() else self.last_line
         if self.timer.isActive():
             self.tick()
 
     def tick(self):
         """Elapsed time + the latest log line, so a long job visibly moves."""
         seconds = int(time.monotonic() - self.started)
-        self.busy_label.setText(f"{seconds // 60}:{seconds % 60:02d}  {self.last_line}")
+        self.busy_label.setText(f"{self.job_name}  {seconds // 60}:{seconds % 60:02d}  {self.last_line}")
 
-    def run(self, job, on_done):
+    def run(self, name, job, on_done):
+        """One job that changes things at a time (sign-in, clone, pull, push); the buttons wait for it."""
         if self.worker and self.worker.isRunning():
+            self.alert.show_message(f"Wait for {self.job_name.lower()} to finish.")
             return
+        self.job_name = name
+        self.say(f"--- {name} ({time.strftime('%H:%M:%S')})")
         self.worker = Worker(job)
         self.worker.line.connect(self.say)
         self.worker.done.connect(on_done)
-        self.worker.failed.connect(lambda message: (self.say(f"Error: {message}"), self.update_buttons()))
-        self.worker.finished.connect(self.update_buttons)
+        self.worker.failed.connect(self.job_failed)
+        self.worker.finished.connect(lambda: self.set_busy(False))
+        self.alert.hide()
         self.set_busy(True)
         self.worker.start()
 
+    def job_failed(self, message):
+        self.say(f"Error: {message}")
+        self.alert.show_message(f"{self.job_name} failed: {message}", "error", "Activity log", self.show_log)
+        self.signin.set_waiting(False)
+        if self.repo:
+            self.refresh()
+
+    def run_background(self, job, on_done, on_fail=None):
+        """A read-only lookup (account, history, update check) beside the job."""
+        worker = Worker(job)
+        worker.done.connect(on_done)
+        worker.failed.connect(on_fail or (lambda message: self.say(f"Error: {message}")))
+        worker.finished.connect(lambda: self.background.remove(worker))
+        self.background.append(worker)
+        worker.start()
+
+    def busy(self):
+        return bool(self.worker and self.worker.isRunning())
+
     def set_busy(self, busy):
-        for w in (self.sign_in, self.sign_out, self.open_button, self.pull_button, self.push_button, self.update_button):
-            w.setEnabled(not busy)
-        self.progress.setVisible(busy)
-        self.busy_label.setVisible(busy)
+        self.statusBar().setVisible(busy)
         if busy:
             self.started, self.last_line = time.monotonic(), "Working..."
             self.tick()
             self.timer.start()
-            self.setCursor(Qt.BusyCursor)
+            QApplication.setOverrideCursor(Qt.BusyCursor)
         else:
             self.timer.stop()
-            self.unsetCursor()
+            QApplication.restoreOverrideCursor()
+        self.update_actions()
 
-    def update_buttons(self):
-        self.set_busy(False)
-        signed_in = auth.Credentials(self.server_url()).stored() is not None or bool(os.environ.get("DSMD_TOKEN"))
-        self.sign_in.setEnabled(not signed_in)
-        self.sign_out.setEnabled(signed_in)
-        self.pull_button.setEnabled(self.repo is not None)
-        report = sync.status(self.repo) if self.repo else None
-        states = [f["state"] for p in report["parts"] for f in p["files"]] + \
-                 [s["state"] for s in report["settings"] + report["datasheets"]] if report else []
-        modified = "modified" in states
-        blocked = "conflicted" in states or "read-only-edited" in states
-        self.push_button.setEnabled(bool(modified) and not blocked)
-        self.show_status(report)
-        self.check_update()
+    def update_actions(self):
+        busy = self.busy()
+        for action in self.repo_actions:
+            action.setEnabled(self.repo is not None and not busy)
+        self.sign_out_action.setEnabled(_signed_in(self.server) and not busy)
+        self.work.pull.setEnabled(not busy)
+        self.work.cad.setEnabled(not busy)
+        self.update_push_button()
+
+    def closeEvent(self, event):
+        if self.busy():
+            answer = QMessageBox.question(self, APP_NAME, f"{self.job_name} is still running. Quit anyway? "
+                                                          "It stops where it is; the next run picks up from there.")
+            if answer != QMessageBox.Yes:
+                event.ignore()
+                return
+            os._exit(0)                     # a worker thread cannot be stopped cleanly mid-request
+        event.accept()
+
+    def dragEnterEvent(self, event):
+        if any(url.isLocalFile() and Path(url.toLocalFile()).is_dir() for url in event.mimeData().urls()):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        for url in event.mimeData().urls():
+            if url.isLocalFile() and Path(url.toLocalFile()).is_dir():
+                self.open_folder(url.toLocalFile())
+                return
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if sys.platform == "win32":         # a dark title bar to match (Windows 10 20H1+)
+            try:
+                import ctypes
+                dark = ctypes.c_int(1)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(int(self.winId()), 20, ctypes.byref(dark),
+                                                           ctypes.sizeof(dark))
+            except (AttributeError, OSError):
+                pass
+
+    # ----- updates ---------------------------------------------------------------------------------
 
     def check_update(self):
-        """Ask (at most once an hour, cached with the CLI's check) whether a newer release exists;
-        runs after every job, in its own thread, so it never holds up a button."""
-        if self.checker and self.checker.isRunning():
-            return
-        self.checker = Worker(lambda say: update.available())
-        self.checker.done.connect(self.show_update)
-        self.checker.start()
+        """Once an hour at most (cached with the CLI's check); in the background, so it never holds up a button."""
+        self.run_background(lambda say: update.available(), self.show_update, lambda message: None)
 
     def show_update(self, latest):
         self.latest = latest
         if not latest or latest == self.updated_to:     # installed; this process is the old version still
-            self.update_bar.hide()
             return
         if FROZEN:      # a standalone app: pip cannot replace it
-            self.update_label.setText(f"{APP_NAME} {latest} is available (you have {__version__}). "
-                                      "Install it the way you installed this app.")
+            self.alert.show_message(f"{APP_NAME} {latest} is available (you have {__version__}). "
+                                    "Install it the way you installed this app.")
         else:
-            self.update_label.setText(f"dsmd {latest} is available (you have {__version__}). "
-                                      "Update now, or run: dsmd update")
-        self.update_button.setVisible(not FROZEN)
-        self.update_bar.show()
+            self.alert.show_message(f"{APP_NAME} {latest} is available (you have {__version__}).", "notice",
+                                    "Update now", self.do_update)
 
     def do_update(self):
         latest = self.latest
@@ -250,80 +1025,195 @@ class Window(QWidget):
             if result.get("deferred"):
                 self.say(f"The update to {latest} continues in a new window; start {APP_NAME} again when it is done.")
             else:
-                self.say(f"Updated to dsmd {latest}")
+                self.say(f"Updated to {latest}")
                 QMessageBox.information(self, APP_NAME, f"Updated to {latest}. Restart {APP_NAME} to use it.")
             self.updated_to = latest
-            self.update_bar.hide()
-            self.update_buttons()
-        self.run(lambda say: update.update_to(latest, say), done)
+            self.alert.hide()
+        self.run("Update", lambda say: update.update_to(latest, say), done)
 
-    def show_status(self, report):
-        self.status_tree.clear()
-        if not report:
-            return
-        for part in report["parts"]:
-            for f in part["files"]:
-                QTreeWidgetItem(self.status_tree, [part["path"], f["name"], f["state"]])
-        for s in report["settings"]:
-            QTreeWidgetItem(self.status_tree, ["settings", s["path"], s["state"]])
-        for s in report["datasheets"]:
-            QTreeWidgetItem(self.status_tree, ["datasheets", s["path"], s["state"]])
-        for path in report["generated_edited"]:
-            QTreeWidgetItem(self.status_tree, ["library", path, "generated - will be overwritten"])
-        self.status_tree.resizeColumnToContents(0)
-
-    # ----- account ---------------------------------------------------------------
+    # ----- account ---------------------------------------------------------------------------------
 
     def refresh_account(self):
+        server = self.server
+
         def job(say):
-            client = self.client()
-            me = client.get("/users/me/", workspace=False)
-            return me, client.get("/workspaces/", workspace=False)
+            client = self.client(server=server)
+            return client.get("/users/me/", workspace=False), client.get("/workspaces/", workspace=False)
 
         def done(result):
-            me, workspaces = result
-            self.who.setText(f"Signed in as {me.get('email')}")
-            self.workspace.clear()
-            for w in workspaces:
-                self.workspace.addItem(f"{w.get('name')} ({w['id']})", w["id"])
-            if self.repo:
-                index = self.workspace.findData(self.repo.state["workspace_id"])
-                self.workspace.setCurrentIndex(max(index, 0))
-        if auth.Credentials(self.server_url()).stored() or os.environ.get("DSMD_TOKEN"):
-            self.run(job, done)
+            self.me, self.workspaces = result
+            initials = model.initials(self.me)
+            self.work.avatar.setText(initials)
+            self.work.avatar.setToolTip(f"{model.display_name(self.me)} · {server.split('://', 1)[-1]}")
+            self.start.avatar.setText(initials)
+            self.start.who.setText(f"Signed in to {server.split('://', 1)[-1]}")
+            self.start.show_workspaces(self.workspaces, self.local_workspaces())
+
+        def failed(message):
+            self.say(f"Error: {message}")
+            if not _signed_in(self.server):
+                self.pages.setCurrentWidget(self.signin)
+            else:
+                self.alert.show_message(f"Cannot reach {server}: {message}", "error", "Retry", self.refresh_account)
+        self.run_background(job, done, failed)
 
     def do_sign_in(self):
-        server = self.server_url()
-        _save_prefs(server=server)
-        self.run(lambda say: auth.login(server, say=say), lambda _: self.refresh_account())
+        server = self.server
+        self.signin.set_waiting(True)
+
+        def done(_):
+            self.signin.set_waiting(False)
+            _save_prefs(server=server)
+            self.refresh_account()
+            folder = _prefs().get("folder")
+            if folder and (Path(folder) / ".dsmd").is_dir():
+                self.open_folder(folder)
+            else:
+                self.show_start()
+        self.run("Sign-in", lambda say: auth.login(server, say=say), done)
 
     def do_sign_out(self):
-        auth.logout(self.server_url())
-        self.who.setText("Not signed in")
-        self.workspace.clear()
-        self.update_buttons()
+        auth.logout(self.server)
+        self.me, self.workspaces = None, []
+        self.pages.setCurrentWidget(self.signin)
+        self.update_actions()
 
-    # ----- working copy ---------------------------------------------------------------
+    def do_change_server(self):
+        server, ok = QInputDialog.getText(self, "Server", "The datasheets.md server to sign in to:",
+                                          text=self.server)
+        if ok and server.strip():
+            self.set_server(server.strip().rstrip("/"))
 
-    def do_browse(self):
-        folder = QFileDialog.getExistingDirectory(self, "Working copy folder", self.folder.text() or str(Path.home()))
+    def set_server(self, server):
+        self.server = server
+        _save_prefs(server=server)
+        self.signin.set_server(server)
+        self.me, self.workspaces = None, []
+        if _signed_in(server):
+            self.refresh_account()
+            self.show_start() if not self.repo else None
+        else:
+            self.pages.setCurrentWidget(self.signin)
+        self.update_actions()
+
+    def do_create_account(self):
+        _open(model.web_origin(self.server) + "/auth/sign-up")
+
+    def do_create_workspace(self):
+        _open(model.web_origin(self.server) + "/workspace/settings")
+
+    def show_account_menu(self):
+        menu = QMenu(self)
+        who = menu.addAction(f"{model.display_name(self.me or {})}  ·  {self.server.split('://', 1)[-1]}")
+        who.setEnabled(False)
+        menu.addSeparator()
+        menu.addAction("Options...", self.show_options)
+        menu.addAction("Sign out", self.do_sign_out)
+        menu.exec(self.work.avatar.mapToGlobal(QPoint(0, -menu.sizeHint().height() - 4)))
+
+    def show_options(self):
+        Options(self).exec()
+
+    def show_log(self):
+        self.log.show()
+        self.log.raise_()
+
+    # ----- working copies --------------------------------------------------------------------------
+
+    def recent(self):
+        return [r for r in _prefs().get("recent", []) if (Path(r["folder"]) / ".dsmd").is_dir()]
+
+    def local_workspaces(self):
+        return {r["workspace_id"]: r["folder"] for r in self.recent() if r.get("server") == self.server}
+
+    def show_start(self):
+        if not _signed_in(self.server):
+            self.pages.setCurrentWidget(self.signin)
+            return
+        self.start.show_workspaces(self.workspaces, self.local_workspaces())
+        self.pages.setCurrentWidget(self.start)
+        if not self.workspaces:
+            self.refresh_account()
+
+    def show_work(self):
+        if self.repo:
+            self.pages.setCurrentWidget(self.work)
+
+    def do_open_folder(self):
+        folder = QFileDialog.getExistingDirectory(self, "Open a working copy", str(Path.home()))
         if folder:
-            self.folder.setText(folder)
+            self.open_folder(folder)
 
-    def attach(self, root):
-        self.repo = Repo.find(root)
-        _save_prefs(folder=str(self.repo.root))
-        cfg = self.repo.config()
-        for key, box in self.toggles.items():
-            box.blockSignals(True)
-            box.setChecked(cfg[key])
-            box.blockSignals(False)
+    def open_folder(self, folder):
+        try:
+            self.repo = Repo.find(folder)
+        except RepoError as exc:
+            QMessageBox.information(self, APP_NAME, f"{folder} is not a datasheets.md working copy.\n\n{exc}")
+            return
+        root, state = str(self.repo.root), self.repo.state
+        entry = {"folder": root, "name": state.get("workspace_name") or str(state["workspace_id"]),
+                 "workspace_id": state["workspace_id"], "server": state["server"]}
+        _save_prefs(folder=root, recent=[entry] + [r for r in _prefs().get("recent", []) if r["folder"] != root][:RECENT - 1])
+        self.say(f"Working copy {root} ({entry['name']})")
+        self.work.workspace.show_text("Workspace", entry["name"])
+        self.work.workspace.setToolTip(root)
         self.show_cad()
-        self.say(f"Working copy {self.repo.root} ({self.repo.state.get('workspace_name')})")
-        self.update_buttons()
+        self.show_pull_time()
+        self.entries = []
+        self.work.history.clear()
+        self.work.show_tab(0)
+        self.pages.setCurrentWidget(self.work)
+        self.refresh()
 
-    def show_cad(self):
-        """The CAD library choice; "Workspace setting" names what the workspace's tool builds."""
+    def do_clone(self, workspace):
+        name = workspace.get("name") or str(workspace["id"])
+        parent = QFileDialog.getExistingDirectory(self, f"Where should {name} go?",
+                                                  _prefs().get("parent") or str(Path.home() / "Documents"))
+        if not parent:
+            return
+        target = Path(parent) / model.slug(name)
+        if target.exists() and any(target.iterdir()) and \
+                not Repo.unfinished(target, self.server, workspace["id"]):
+            if (target / ".dsmd").is_dir():
+                self.open_folder(target)
+            else:
+                QMessageBox.information(self, APP_NAME, f"{target} already exists and is not empty. "
+                                                        "Choose another place.")
+            return
+        _save_prefs(parent=parent)
+        client = self.client()
+
+        def done(result):
+            self.say(f"Cloned {result['parts']} parts")
+            if result["library_error"]:
+                self.say(f"warning {result['library_error']}")
+            self.note_pull(target)
+            self.open_folder(target)
+        self.run(f"Clone of {name}", lambda say: sync.clone(client, workspace["id"], str(target), say=say), done)
+
+    def show_switcher(self):
+        if not self.repo and not self.recent():
+            self.show_start()
+            return
+        current = str(self.repo.root) if self.repo else None
+        local = [{"name": r["name"], "sub": r["folder"], "folder": r["folder"], "icon": "database-outline",
+                  "current": r["folder"] == current} for r in self.recent()]
+        here = self.local_workspaces()
+        remote = [{"name": w.get("name") or str(w["id"]), "sub": "Not on this computer", "workspace": w,
+                   "icon": "cloud-outline"} for w in self.workspaces if w["id"] not in here]
+        popup = WorkspacePopup(self, [("On this computer", local), ("On datasheets.md", remote)])
+        self.work.workspace.set_open(True)
+        popup.destroyed.connect(lambda: self.work.workspace.set_open(False))
+        popup.setAttribute(Qt.WA_DeleteOnClose)
+        anchor = self.work.workspace if self.pages.currentWidget() is self.work else self
+        popup.move(anchor.mapToGlobal(QPoint(8, anchor.height() + 6 if anchor is self.work.workspace else 80)))
+        popup.show()
+        popup.filter.setFocus()
+
+    # ----- CAD library choice ----------------------------------------------------------------------
+
+    def cad_items(self):
+        """The CAD library choices; "Workspace setting" names what the workspace's tool builds."""
         cad, tool = self.repo.config()["cad"], self.repo.state.get("workspace_cad_tool")
         named = sync.CAD_TOOL_NAMES.get(tool, tool)
         if not tool:
@@ -335,35 +1225,215 @@ class Window(QWidget):
         items = [(workspace, "workspace"), ("KiCad", "kicad"), ("Altium", "altium"), ("None", "none")]
         if not isinstance(cad, str):     # a list in dsmd.toml: shown, kept until another choice
             items.append((" + ".join(sync.CAD_TOOL_NAMES.get(c, c) for c in cad) + " (dsmd.toml)", cad))
-        self.cad.clear()
+        return items, cad, named
+
+    def show_cad(self):
+        items, cad, named = self.cad_items()
+        if cad == "workspace":
+            value, note = (named or "KiCad"), "workspace setting"
+        else:
+            value, note = next(text for text, v in items if v == cad), "this working copy"
+        self.work.cad.show_text("CAD library", f"{value} <span style='font-family: Inter; font-size: 13px; "
+                                               f"font-weight: 400; color: {C['secondary']};'>· {note}</span>")
+
+    def show_cad_menu(self):
+        if not self.repo:
+            return
+        items, cad, _ = self.cad_items()
+        menu = QMenu(self)
+        group = QActionGroup(menu)
         for text, value in items:
-            self.cad.addItem(text, value)
-        self.cad.setCurrentIndex(next((i for i, (_, value) in enumerate(items) if value == cad), 0))
+            action = menu.addAction(text)
+            action.setCheckable(True)
+            action.setChecked(value == cad)
+            action.setData(value)
+            group.addAction(action)
+        menu.addSeparator()
+        menu.addAction("The next pull builds library/ for the choice.").setEnabled(False)
+        self.work.cad.set_open(True)
+        chosen = menu.exec(self.work.cad.mapToGlobal(QPoint(8, self.work.cad.height() + 6)))
+        self.work.cad.set_open(False)
+        if chosen and chosen.data() is not None and chosen.data() != cad:
+            self.repo.set_config(cad=chosen.data())
+            self.show_cad()
 
-    def do_open(self):
-        folder = self.folder.text().strip()
-        if not folder:
-            QMessageBox.information(self, APP_NAME, "Choose a folder first.")
-            return
-        if (Path(folder) / ".dsmd").is_dir():
-            try:
-                self.attach(folder)
-            except RepoError as exc:
-                self.say(f"Error: {exc}")
-            return
-        workspace_id = self.workspace.currentData()
-        if workspace_id is None:
-            QMessageBox.information(self, APP_NAME, "Sign in and pick a workspace to clone.")
-            return
-        self.run(lambda say: sync.clone(self.client(), workspace_id, folder, say=say),
-                 lambda result: (self.say(f"Cloned {result['parts']} parts"),
-                                 result["library_error"] and self.say(f"warning {result['library_error']}"),
-                                 self.attach(folder)))
+    # ----- status ----------------------------------------------------------------------------------
 
-    def repo_client(self):
-        return self.client(self.repo.state["workspace_id"]) if self.repo else None
+    def note_pull(self, root):
+        pulled = _prefs().get("pulled", {})
+        pulled[str(Path(root).resolve())] = time.time()
+        _save_prefs(pulled=pulled)
+
+    def show_pull_time(self):
+        if not self.repo:
+            return
+        when = _prefs().get("pulled", {}).get(str(self.repo.root))
+        self.work.pull.show_text("", "Pull", f"Last pulled {model.ago(when)}" if when else
+                                 "Fetch and merge the server's changes")
+
+    def refresh(self):
+        """Re-read the working copy: the change list, the push box and the notices."""
+        if not self.repo:
+            return
+        try:
+            report = sync.status(self.repo)
+        except (RepoError, OSError, ValueError) as exc:
+            self.work.notice.show_message(f"Cannot read the working copy: {exc}", "error")
+            return
+        w = self.work
+        selected = w.changes.currentItem().data(Qt.UserRole)["path"] if w.changes.currentItem() else None
+        self.rows = model.changes(report)
+        w.changes.blockSignals(True)
+        w.changes.clear()
+        for row in self.rows:
+            item = add_row(w.changes, Row(row["part"], row["file"], right=badge(row["badge"], row["tip"])), row)
+            if row["path"] == selected:
+                w.changes.setCurrentItem(item)
+        if w.changes.currentItem() is None and self.rows:
+            w.changes.setCurrentRow(0)
+        w.changes.blockSignals(False)
+        w.apply_filter()
+        parts = len({r["part"] for r in self.rows})
+        w.summary_line.setText(f"{len(self.rows)} changed file{'s' * (len(self.rows) != 1)}"
+                               + (f" in {parts} part{'s' * (parts != 1)}" if self.rows else ""))
+        w.count.setText(str(len(self.rows)))
+        w.count.setVisible(bool(self.rows))
+        lines = model.notices(report)
+        w.notice.show_message("  ".join(lines)) if lines else w.notice.hide()
+        w.empty_text.setText(f"Everything in {self.repo.root} matches what you last pulled. "
+                             "A few things you can do next:")
+        self.update_push_button()
+        if w.side.currentIndex() == 0:
+            self.show_selected_change()
+
+    def update_push_button(self):
+        w = self.work
+        pushable = sum(1 for r in self.rows if r["state"] in model.PUSHABLE)
+        name = (self.repo.state.get("workspace_name") if self.repo else None) or "the workspace"
+        w.push.setText(f"Push {pushable} change{'s' * (pushable != 1)} to {name}" if pushable else f"Push to {name}")
+        ok = bool(self.repo) and model.can_push(self.rows) and not self.busy()
+        w.push.setEnabled(ok and bool(w.message.text().strip()))
+        w.message.setEnabled(ok)
+        w.description.setEnabled(ok)
+        if not model.can_push(self.rows) and self.rows:
+            w.push.setToolTip("Resolve the conflicts and read-only edits first")
+        else:
+            w.push.setToolTip("" if w.message.text().strip() or not ok else "Write a summary first")
+
+    def selected_change(self):
+        item = self.work.changes.currentItem()
+        return item.data(Qt.UserRole) if item else None
+
+    def show_selected_change(self):
+        w, row = self.work, self.selected_change()
+        if not row:
+            w.main.setCurrentWidget(w.empty_view)
+            return
+        try:
+            text = sync.diff(self.repo, row["path"])
+        except (RepoError, OSError, UnicodeDecodeError) as exc:
+            text = ""
+            self.say(f"Error: cannot diff {row['path']}: {exc}")
+        rows = model.diff_rows(text)
+        adds, dels = sum(r[0] == "add" for r in rows), sum(r[0] == "del" for r in rows)
+        w.file_badge.setProperty("badge", row["badge"])
+        w.file_badge.setText(glyph(BADGE_GLYPHS[row["badge"]]))
+        w.file_badge.setToolTip(row["tip"])
+        w.file_badge.style().unpolish(w.file_badge)
+        w.file_badge.style().polish(w.file_badge)
+        w.file_path.setText(row["path"])
+        w.file_path.setToolTip(row["path"])
+        w.file_stats.setText(f"+{adds} −{dels}")
+        w.pdf.setVisible(bool(row.get("uuid")))
+        w.edit.setEnabled(self.repo.working(row["path"]).exists())
+        w.diff.show_rows(rows)
+        w.main.setCurrentWidget(w.file_view)
+
+    # ----- history ---------------------------------------------------------------------------------
+
+    def load_history(self):
+        if not self.repo:
+            return
+        w = self.work
+        w.history_note.setText("Loading the pushes...")
+        repo, client = self.repo, self.repo_client()
+
+        def done(data):
+            self.entries = data.get("entries") or []
+            w.history.clear()
+            for e in self.entries:
+                title = (e.get("message") or "").strip().splitlines()[0] if e.get("message") else "(no summary)"
+                meta = " · ".join(x for x in (e.get("user"), self.when(e.get("at")), e.get("part_number")) if x)
+                circle = glyph_label("arrow-up", C["azure"], 18)
+                circle.setFixedSize(32, 32)
+                circle.setAlignment(Qt.AlignCenter)
+                circle.setStyleSheet(circle.styleSheet() + f"background: {C['high']}; border-radius: 16px;")
+                add_row(w.history, Row(title, meta, circle, title_role=None), e)
+            w.history_note.setText("Pushes to this workspace, newest first." if self.entries else "No pushes yet.")
+            if self.entries:
+                w.history.setCurrentRow(0)
+            self.show_selected_entry()
+        self.run_background(lambda say: sync.log(repo, client), done,
+                            lambda message: w.history_note.setText(f"Cannot load the history: {message}"))
+
+    @staticmethod
+    def when(at):
+        if not at:
+            return ""
+        try:
+            return model.ago(datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp())
+        except ValueError:
+            return at[:16].replace("T", " ")
+
+    def show_selected_entry(self):
+        w = self.work
+        item = w.history.currentItem()
+        if not item:
+            w.entry_title.setText("No pushes yet")
+            w.entry_meta.setText("")
+            w.entry_body.setText("Every push to this workspace shows here, newest first, with what it changed.")
+            w.entry_open.hide()
+            w.main.setCurrentWidget(w.entry_view)
+            return
+        e = item.data(Qt.UserRole)
+        message = (e.get("message") or "(no summary)").strip()
+        w.entry_title.setText(message.splitlines()[0])
+        w.entry_meta.setText(" · ".join(x for x in (e.get("user"), (e.get("at") or "")[:16].replace("T", " "),
+                                                    e.get("part_number")) if x))
+        counts = []
+        for key, value in (e.get("summary") or {}).items():
+            if isinstance(value, dict):
+                ops = ", ".join(f"{op} {n}" for op, n in value.items() if n)
+                counts.append(f"{key}: {ops}" if ops else key)
+            else:
+                counts.append(f"{key}: {value}")
+        body = "\n".join(message.splitlines()[1:]).strip()
+        w.entry_body.setText("\n".join(([body, ""] if body else []) + counts) or "No details recorded.")
+        w.entry_open.setVisible(bool(e.get("part_uuid") and e["part_uuid"] in self.repo.parts()))
+        w.main.setCurrentWidget(w.entry_view)
+
+    def do_open_entry_part(self):
+        item = self.work.history.currentItem()
+        if item:
+            self.open_part_page(item.data(Qt.UserRole)["part_uuid"])
+
+    def open_part_page(self, ident):
+        try:
+            url = sync.web_url(self.repo, ident)
+        except RepoError as exc:
+            url = None
+            self.say(f"Error: {exc}")
+        if url:
+            _open(url)
+        else:
+            self.alert.show_message("This part has no web page recorded yet; pull first.")
+
+    # ----- actions on the working copy --------------------------------------------------------------
 
     def do_pull(self):
+        if not self.repo:
+            self.show_start()
+            return
         repo, client = self.repo, self.repo_client()
 
         def job(say):
@@ -376,31 +1446,104 @@ class Window(QWidget):
                 self.say(f"CONFLICT {c['path']} ({c['conflicts']} rows)")
             for w in report["warnings"]:
                 self.say(f"warning {w}")
+            self.note_pull(repo.root)
+            self.show_pull_time()
             self.show_cad()                 # the pull re-read the workspace's CAD tool
-            self.update_buttons()
-        self.run(job, done)
+            self.refresh()
+            if report["conflicts"]:
+                self.alert.show_message(f"The pull left {len(report['conflicts'])} conflicts; resolve the "
+                                        "<<<<<<< markers in the files marked red, then push.", "error")
+            elif report["warnings"] or report.get("library_error"):
+                self.alert.show_message("The pull finished with warnings.", "notice", "Activity log", self.show_log)
+        self.run("Pull", job, done)
 
     def do_push(self):
-        message, ok = QInputDialog.getText(self, "Push", "What changed and why?")
-        if not ok or not message.strip():
+        w = self.work
+        summary, description = w.message.text().strip(), w.description.toPlainText().strip()
+        if not summary:
             return
+        message = summary + (f"\n\n{description}" if description else "")
         repo, client = self.repo, self.repo_client()
 
         def job(say):
             with repo.lock():
-                return sync.push(repo, client, message.strip(), say=say)
+                return sync.push(repo, client, message, say=say)
 
         def done(result):
             for r in result["applied"]:
                 self.say(f"applied  {r['path']}")
             for r in result["stale"]:
                 self.say(f"stale    {r['path']}: pull first, then push again")
+            rejected = []
             for r in result["rejected"]:
-                for e in r["errors"]:
-                    self.say(f"rejected {r['path']}/{e.get('file') or ''}:{e.get('line') or ''} {e['error']}")
-            self.update_buttons()
-        self.run(job, done)
+                for e in r["errors"] or [{"error": "rejected"}]:
+                    rejected.append(f"{r['path']}/{e.get('file') or ''}:{e.get('line') or ''} {e['error']}")
+                    self.say(f"rejected {rejected[-1]}")
+            if result["stale"] or rejected:
+                self.alert.show_message(f"{len(result['applied'])} pushed; {len(result['stale'])} changed on the "
+                                        f"server (pull, then push again), {len(result['rejected'])} rejected.",
+                                        "error", "Activity log", self.show_log)
+            else:
+                w.message.clear()
+                w.description.clear()
+            self.refresh()
+            self.entries = []
+        self.run("Push", job, done)
 
+    def do_restore(self):
+        row = self.selected_change()
+        if not row:
+            return
+        if QMessageBox.question(self, APP_NAME, f"Discard your changes to {row['path']}? "
+                                                "This puts back the copy you last pulled.") != QMessageBox.Yes:
+            return
+        try:
+            with self.repo.lock():
+                sync.restore(self.repo, row["path"])
+        except RepoError as exc:
+            self.alert.show_message(str(exc), "error")
+        self.refresh()
+
+    def do_open_pdf(self):
+        row = self.selected_change()
+        if not row or not row.get("uuid"):
+            return
+        repo, client = self.repo, self.repo_client()
+        self.run_background(lambda say: sync.pdf(repo, client, row["uuid"]), _open,
+                            lambda message: self.alert.show_message(f"No PDF: {message}", "error"))
+
+    def do_open_in_editor(self):
+        row = self.selected_change()
+        if row:
+            _open(self.repo.working(row["path"]))
+
+    def do_reveal_file(self):
+        row = self.selected_change()
+        if row:
+            path = self.repo.working(row["path"])
+            _reveal(path if path.exists() else path.parent)
+
+    def do_reveal_root(self):
+        if self.repo:
+            _open(self.repo.root)
+
+    def do_open_library(self):
+        if not self.repo:
+            return
+        folder = self.repo.working("library")
+        if folder.is_dir():
+            _open(folder)
+        else:
+            self.alert.show_message("library/ is not built yet; pull to build it.")
+
+    def do_open_web(self):
+        if not self.repo:
+            return
+        sample = next((sync.web_url(self.repo, uuid) for uuid in list(self.repo.parts())[:1]), None)
+        _open(model.web_origin(self.repo.state["server"], sample) + "/library/priv")
+
+
+# ----- start -----------------------------------------------------------------------------------
 
 def _detach():
     """Relaunch in the background with output in LOG, so the terminal gets its prompt back."""
@@ -420,7 +1563,7 @@ def _desktop_entry():
     after the app id. Rewritten when stale, since the venv paths move on reinstall."""
     path = Path(platformdirs.user_data_dir("applications")) / f"{APP_ID}.desktop"
     text = (f"[Desktop Entry]\nType=Application\nName={APP_NAME}\nComment=datasheets.md workspace sync\n"
-            f"Exec={sys.executable} -m datasheets_md.gui.app --foreground\nIcon={_resource('icon.png')}\n"
+            f"Exec={sys.executable} -m datasheets_md.gui.app --foreground\nIcon={ICON}\n"
             "Terminal=false\nCategories=Development;Electronics;\n")
     try:
         if not path.exists() or path.read_text() != text:
@@ -428,6 +1571,20 @@ def _desktop_entry():
             path.write_text(text)
     except OSError:
         pass                                # cosmetic: never block the window over an icon
+
+
+def application():
+    """The QApplication, themed: fonts, the dark palette and the stylesheet."""
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setApplicationName(APP_NAME)
+    app.setStyle("Fusion")                  # the same widgets on every OS, so the stylesheet looks the same
+    theme.load_fonts()
+    app.setPalette(theme.palette())
+    app.setFont(QFont(theme.BODY, 10))
+    app.setStyleSheet(theme.STYLE)
+    if ICON.exists():
+        app.setWindowIcon(QIcon(str(ICON)))   # every window + the macOS dock
+    return app
 
 
 def main(argv=None):
@@ -442,9 +1599,7 @@ def main(argv=None):
     elif sys.platform.startswith("linux") and not FROZEN:
         _desktop_entry()
     QGuiApplication.setDesktopFileName(APP_ID)
-    app = QApplication.instance() or QApplication(sys.argv[:1])
-    if os.path.exists(_resource("icon.png")):
-        app.setWindowIcon(QIcon(_resource("icon.png")))   # every window + the macOS dock
+    app = application()
     window = Window()
     window.show()
     return app.exec()

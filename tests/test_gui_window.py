@@ -1,0 +1,67 @@
+"""The desktop window against the fake server, offscreen. Skipped without PySide6 (the [gui] extra)."""
+import os
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("PySide6")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from conftest import PATH
+from PySide6.QtCore import QEventLoop, QTimer
+
+from datasheets_md.gui import app as gui
+
+
+def wait_for(condition, ms=5000):
+    loop, waited = QEventLoop(), 0
+    while not condition() and waited < ms:
+        QTimer.singleShot(20, loop.quit)
+        loop.exec()
+        waited += 20
+    assert condition()
+
+
+@pytest.fixture
+def window(repo, server, tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.setattr(gui, "PREFS", tmp_path / "home" / "gui.json")
+    monkeypatch.setattr(gui, "_signed_in", lambda server: True)
+    monkeypatch.setattr(gui.Window, "refresh_account", lambda self: None)
+    monkeypatch.setattr(gui.Window, "check_update", lambda self: None)
+    monkeypatch.setattr(gui.Window, "repo_client", lambda self: server)
+    gui.application()
+    win = gui.Window()
+    yield win
+    win.close()
+
+
+def test_without_a_working_copy_it_starts_on_get_started(window):
+    assert window.pages.currentWidget() is window.start
+
+
+def test_a_working_copy_shows_its_changes_and_diff(window, repo):
+    window.open_folder(repo.root)
+    assert window.pages.currentWidget() is window.work
+    assert window.work.main.currentWidget() is window.work.empty_view
+    params = repo.working(f"{PATH}/parameters.jsonl")
+    params.write_text(params.read_text().replace('"1.9"', '"2.1"'))
+    window.refresh()
+    assert [r["file"] for r in window.rows] == ["parameters.jsonl"]
+    assert window.work.main.currentWidget() is window.work.file_view
+    assert '"2.1"' in window.work.diff.toPlainText()
+    assert not window.work.push.isEnabled()          # a summary first
+    window.work.message.setText("VOH is 2.1 V")
+    assert window.work.push.isEnabled()
+
+
+def test_push_sends_the_summary_and_description(window, repo, server):
+    window.open_folder(repo.root)
+    params = repo.working(f"{PATH}/parameters.jsonl")
+    params.write_text(params.read_text().replace('"1.9"', '"2.1"'))
+    window.refresh()
+    window.work.message.setText("VOH is 2.1 V")
+    window.work.description.setPlainText("Table 7.5")
+    window.do_push()
+    wait_for(lambda: not window.busy() and not window.rows)
+    assert server.pushes and window.work.message.text() == ""

@@ -1,4 +1,4 @@
-# datasheets-md (`dsmd`, dBsync)
+# datasheets-md (`dsmd` and the Datasheets.md desktop app)
 
 A git-like working copy of your [datasheets.md](https://datasheets.md) workspace:
 the parts' unified parameters, pin tables and CAD configuration as plain text
@@ -6,7 +6,7 @@ files you can grep, edit and push back, plus the workspace's KiCad or Altium lib
 
 ```bash
 pip install datasheets-md             # the dsmd CLI
-pip install datasheets-md-gui         # CLI + the dBsync desktop app (adds PySide6 to an existing install)
+pip install datasheets-md-gui         # CLI + the Datasheets.md desktop app (adds PySide6 to an existing install)
 ```
 
 Ubuntu/Debian refuse a system-wide `pip install` ("externally-managed-environment").
@@ -127,5 +127,7 @@ pip install -e ".[gui,test]"
 pytest
 ```
 
-Standalone dBsync binaries (no Python needed) are built by
-`.github/workflows/build.yml` with PyInstaller from `packaging/dbsync.py`.
+Standalone desktop binaries (no Python needed) are built by
+`.github/workflows/build.yml` with PyInstaller from `packaging/desktop_app.py`.
+The app's fonts and icons are subset into `src/datasheets_md/gui/assets/` by
+`packaging/gui_assets.py` (rerun it after adding an icon).
