@@ -585,15 +585,16 @@ class WorkPage(QWidget):
         self.message.textChanged.connect(lambda: win.update_push_button())
         self.description = QPlainTextEdit(placeholderText="Description (optional)")
         self.description.setProperty("role", "field")
-        self.description.setFixedHeight(68)
+        self.description.setFixedHeight(110)
         self.push = button("", "primary", win.do_push, "arrow-up-circle-outline", "#ffffff", 18)
-        push_card = frame(card="true")
-        box("v", eyebrow("Summary"), box("h", self.avatar, self.message, spacing=8), self.description, 4, self.push,
-            spacing=8, margins=(16, 16, 16, 16), parent=push_card)
-        push_card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        # The commit area of GitHub Desktop: flush with the sidebar, a rule above, no card around it.
+        commit = frame("CommitBox")
+        box("v", box("h", self.avatar, self.message, spacing=8), self.description, 4, self.push,
+            spacing=8, margins=(16, 14, 16, 16), parent=commit)
+        commit.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         changes_panel = QWidget()
-        box("v", box("v", self.filter, margins=(16, 0, 16, 10)), heading, 6, self.changes,
-            box("v", push_card, margins=(12, 6, 12, 12)), spacing=0, parent=changes_panel)
+        box("v", box("v", self.filter, margins=(16, 0, 16, 10)), heading, 6, self.changes, commit, spacing=0,
+            parent=changes_panel)
 
         # sidebar: history
         self.history = list_widget()

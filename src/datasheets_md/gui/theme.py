@@ -159,6 +159,7 @@ QFrame#Sidebar {{ background: {C['low']}; border-right: 1px solid {C['hairline']
 QFrame#Tabs {{ background: {C['container']}; border-radius: 20px; }}
 QFrame[card="true"] {{ background: {LEAK}; border-radius: 16px; }}
 QFrame[card="panel"] {{ background: {LEAK}; border: 1px solid {C['hairline']}; border-radius: 18px; }}
+QFrame#CommitBox {{ background: {C['container']}; border-top: 1px solid {C['hairline_strong']}; }}
 QFrame[card="tip"] {{ background: rgba(59,130,246,.06); border: 1px dashed rgba(164,201,255,.35); border-radius: 16px; }}
 QFrame[rule="top"] {{ border-top: 1px solid {C['hairline']}; }}
 QFrame[rule="bottom"] {{ border-bottom: 1px solid {C['hairline']}; }}
