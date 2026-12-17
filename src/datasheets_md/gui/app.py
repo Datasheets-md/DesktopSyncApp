@@ -1076,14 +1076,14 @@ class Window(QMainWindow):
         latest = self.latest
 
         def done(result):
-            if result.get("deferred"):
-                self.say(f"The update to {latest} continues in a new window; start {APP_NAME} again when it is done.")
-            else:
-                self.say(f"Updated to {latest}")
-                QMessageBox.information(self, APP_NAME, f"Updated to {latest}. Restart {APP_NAME} to use it.")
             self.updated_to = latest
-            self.alert.hide()
-        self.run("Update", lambda say: update.update_to(latest, say), done)
+            if result.get("deferred"):      # Windows: the console updates once this app is gone, then starts it
+                self.say(f"The update to {latest} runs in a new window; {APP_NAME} starts again when it is done.")
+            else:
+                self.say(f"Updated to {latest}; restarting")
+                subprocess.Popen(_relaunch(), start_new_session=True, stdin=subprocess.DEVNULL)
+            QTimer.singleShot(0, QApplication.quit)
+        self.run("Update", lambda say: update.update_to(latest, say, restart=_relaunch()), done)
 
     # ----- account ---------------------------------------------------------------------------------
 
@@ -1619,6 +1619,14 @@ class Window(QMainWindow):
 
 
 # ----- start -----------------------------------------------------------------------------------
+
+def _relaunch():
+    """The command line that starts this app again, without a console window on Windows."""
+    exe = Path(sys.executable)
+    if sys.platform == "win32" and exe.with_name("pythonw.exe").exists():
+        exe = exe.with_name("pythonw.exe")
+    return [str(exe), "-m", "datasheets_md.gui", "--foreground"]
+
 
 def _detach():
     """Relaunch in the background with output in LOG, so the terminal gets its prompt back."""

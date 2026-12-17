@@ -182,15 +182,16 @@ def _installer_uv(prefix):
     return str(exe) if exe.exists() else None
 
 
-def update_to(latest, say):
+def update_to(latest, say, restart=None):
     """Upgrade this install to `latest`, for `dsmd update` and the app's Update button.
     Returns {"updated": True} or {"deferred": True} (Windows finishes in a new console once
-    this process exits); raises UpdateError with what to do instead."""
+    this process exits, then starts `restart`, the app's command line, when given); raises
+    UpdateError with what to do instead."""
     argv, why_not = upgrade_command(latest)
     if argv is None:
         raise UpdateError(why_not)
     say(f"Updating dsmd {__version__} -> {latest}: {shlex.join(argv)}")
-    code = run(argv)
+    code = run(argv, restart)
     if code:
         raise UpdateError(f"the update failed (exit {code}); the command above shows why")
     if code is None:
@@ -206,13 +207,15 @@ class UpdateError(Exception):
     pass
 
 
-def run(argv):
+def run(argv, restart=None):
     """Exit code of the upgrade, or None when it was handed to a new console:
     Windows will not let the running dsmd.exe be replaced, so it starts after
-    this process exits."""
+    this process exits. With `restart`, a good upgrade starts it and closes the console;
+    a failed one stays open on its error."""
     if os.name == "nt":
         line = subprocess.list2cmdline(argv)
-        subprocess.Popen(f'cmd /s /c "timeout /t 2 /nobreak >nul & {line} & pause"',
+        after = f'&& start "" {subprocess.list2cmdline(restart)} || pause' if restart else "& pause"
+        subprocess.Popen(f'cmd /s /c "timeout /t 2 /nobreak >nul & {line} {after}"',
                          creationflags=subprocess.CREATE_NEW_CONSOLE)
         return None
     return subprocess.call(argv, stdout=sys.stderr)   # keep --json stdout one document
