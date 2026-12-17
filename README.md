@@ -15,10 +15,11 @@ On Windows, without Python: download `dsmd-setup.exe`, or in PowerShell
 irm https://raw.githubusercontent.com/Datasheets-md/DesktopSyncApp/main/packaging/windows/install.ps1 | iex
 ```
 
-Both install the desktop app and the CLI for your user (the setup offers CLI only;
-the script takes `-Cli`) with a private uv and Python in `~\.datasheets-md`, and
-offer to remove any other dsmd install first. Running either again upgrades.
-See `packaging/windows/install.ps1`.
+Both install the desktop app and the CLI for your user with a private uv and
+Python in `~\.datasheets-md`, and offer to remove any other dsmd install first.
+Running either again upgrades. The setup also installs the SQLite ODBC driver
+KiCad needs for `datasheets.kicad_dbl` when it is missing (x64 and ARM64 Windows;
+Windows asks for admin rights for that step only). See `packaging/windows/install.ps1`.
 
 Ubuntu/Debian refuse a system-wide `pip install` ("externally-managed-environment").
 Install into a venv and link the command onto your PATH:

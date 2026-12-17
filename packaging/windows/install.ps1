@@ -1,27 +1,31 @@
 <#
 .SYNOPSIS
-Installs dsmd for the current user: the dBsync desktop app and the dsmd command line,
-or with -Cli the command line only. No admin rights, no Python needed.
+Installs dBsync, the datasheets.md desktop app, and the dsmd command line for the
+current user. No Python needed; admin rights only for the SQLite ODBC driver.
 
 .DESCRIPTION
 Everything lands in ~/.datasheets-md: a private uv (uv\uv.exe) fetches its own Python
 and the latest datasheets-md from PyPI into uv\, and the commands go into bin\, which
 is put on the user PATH. Running it again upgrades to the latest release.
 
+KiCad reads the library database (datasheets.kicad_dbl) through the SQLite ODBC driver.
+dsmd-setup.exe bundles it (odbc\ next to this script) and installs it machine-wide when
+it is missing, which Windows asks permission for; under `irm | iex` it is only checked.
+
 Other dsmd installs (pip, pipx, uv tool) are listed first and removed when you agree,
 so only one `dsmd` is left on the PATH.
 
   irm https://raw.githubusercontent.com/Datasheets-md/DesktopSyncApp/main/packaging/windows/install.ps1 | iex
 
-With options: & ([scriptblock]::Create((irm <url>))) -Cli
+With options: & ([scriptblock]::Create((irm <url>))) -Yes
 #>
 [CmdletBinding()]
 param(
-    [switch]$Cli,           # the command line only, no desktop app
     [switch]$Yes,           # remove other dsmd installs without asking
     [switch]$KeepOthers,    # leave other dsmd installs alone
     [switch]$Uninstall,
-    [switch]$Pause          # wait for Enter on failure (the setup .exe runs us in a console that closes)
+    [switch]$Pause,         # wait for Enter on failure (the setup .exe runs us in a console that closes)
+    [switch]$OdbcDriver     # internal: the elevated half that installs the bundled ODBC driver
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'    # Invoke-WebRequest crawls with the progress bar on
@@ -33,10 +37,14 @@ $UvHome = Join-Path $DsmdDir 'uv'
 $BinDir = Join-Path $DsmdDir 'bin'
 $Uv = Join-Path $UvHome 'uv.exe'
 $Packages = @('datasheets-md-gui', 'datasheets-md')
-$Package = if ($Cli) { 'datasheets-md' } else { 'datasheets-md-gui' }
+$Package = 'datasheets-md-gui'      # the desktop app; it brings the command line too
 $Shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'dBsync.lnk'
 $Icon = Join-Path $DsmdDir 'dbsync.ico'
 $IconUrl = 'https://raw.githubusercontent.com/Datasheets-md/DesktopSyncApp/main/icon.ico'
+$OdbcName = 'SQLite3 ODBC Driver'      # the driver datasheets.kicad_dbl names (datasheets_md/library.py)
+$OdbcDir = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'odbc' }
+# The computer's architecture, also from a 32-bit PowerShell
+$NativeArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 
 # Our uv only, with its folders: a uv the user has themselves keeps its own tools.
 # dsmd update sets the same variables (datasheets_md/update.py).
@@ -147,7 +155,7 @@ function Wait-AppClosed {
 
 function Install-Uv {
     if (Test-Path $Uv) { return }
-    $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'aarch64' } else { 'x86_64' }
+    $arch = if ($NativeArch -eq 'ARM64') { 'aarch64' } else { 'x86_64' }
     $tmp = Join-Path ([IO.Path]::GetTempPath()) "dsmd-uv-$PID"
     New-Item -ItemType Directory -Force $tmp, $UvHome | Out-Null
     try {
@@ -168,7 +176,6 @@ function Set-UserPath([switch]$Remove) {
 }
 
 function Set-Shortcut {
-    if ($Cli) { Remove-Item $Shortcut -ErrorAction SilentlyContinue; return }
     if (-not (Test-Path $Icon)) {
         $local = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'icon.ico' }
         try { if ($local -and (Test-Path $local)) { Copy-Item $local $Icon } else { Invoke-WebRequest $IconUrl -OutFile $Icon -UseBasicParsing } }
@@ -193,6 +200,58 @@ function Test-Shadowed {
     }
 }
 
+# One driver per registry view: 64-bit programs (KiCad) read the 64-bit one, 32-bit
+# programs the 32-bit one. On ARM64 the 64-bit view holds the ARM64 driver, which x64
+# programs running emulated there cannot load.
+function Get-OdbcTargets {
+    $native = if ($NativeArch -eq 'ARM64') { 'arm64' } else { 'x64' }
+    [pscustomobject]@{ Arch = $native; View = 'Registry64'; Dir = $env:ProgramW6432 }
+    [pscustomobject]@{ Arch = 'x86'; View = 'Registry32'; Dir = ${env:ProgramFiles(x86)} }
+}
+
+function Test-OdbcDriver($view) {
+    $key = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', $view).OpenSubKey("SOFTWARE\ODBC\ODBCINST.INI\$OdbcName")
+    $dll = if ($key) { $key.GetValue('Driver') }
+    [bool]($dll -and (Test-Path $dll))
+}
+
+# Elevated: copies the bundled DLLs to Program Files and registers them where missing.
+# An existing SQLite3 ODBC Driver (e.g. from ch-werner.de) is left as it is.
+function Install-OdbcDriver {
+    foreach ($t in Get-OdbcTargets) {
+        if (Test-OdbcDriver $t.View) { continue }
+        $dir = Join-Path $t.Dir 'datasheets.md\SQLite ODBC'
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        Copy-Item (Join-Path $OdbcDir "$($t.Arch)\sqlite3odbc.dll"), (Join-Path $OdbcDir 'LICENSE-sqliteodbc.txt') $dir -Force
+        $dll = Join-Path $dir 'sqlite3odbc.dll'
+        $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', $t.View)
+        $driver = $hklm.CreateSubKey("SOFTWARE\ODBC\ODBCINST.INI\$OdbcName")     # opens it if it exists
+        $driver.SetValue('Driver', $dll)
+        $driver.SetValue('Setup', $dll)
+        $driver.SetValue('UsageCount', 1, 'DWord')
+        $hklm.CreateSubKey('SOFTWARE\ODBC\ODBCINST.INI\ODBC Drivers').SetValue($OdbcName, 'Installed')
+        Write-Host "Installed the $($t.Arch) SQLite ODBC driver into $dir"
+    }
+}
+
+function Confirm-OdbcDriver {
+    if (-not @(Get-OdbcTargets | Where-Object { -not (Test-OdbcDriver $_.View) }).Count) { return }
+    $without = 'dsmd works without it, but KiCad cannot open datasheets.kicad_dbl'
+    if (-not $OdbcDir -or -not (Test-Path $OdbcDir)) {
+        Write-Warning "The SQLite ODBC driver is not installed; $without. dsmd-setup.exe installs it."
+        return
+    }
+    Write-Host 'Installing the SQLite ODBC driver for KiCad (Windows asks for permission)'
+    $ps = Join-Path $env:SystemRoot 'Sysnative\WindowsPowerShell\v1.0\powershell.exe'     # the 64-bit one from a 32-bit process
+    if (-not (Test-Path $ps)) { $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
+    try {
+        $p = Start-Process $ps -Verb RunAs -Wait -PassThru -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -OdbcDriver"
+        if ($p.ExitCode) { throw "exit $($p.ExitCode)" }
+    } catch {
+        Write-Warning "The SQLite ODBC driver was not installed ($_); $without. Run the setup again to retry."
+    }
+}
+
 function Install-Dsmd {
     Wait-AppClosed
     Remove-OtherInstalls
@@ -206,12 +265,13 @@ function Install-Dsmd {
     Write-Host "Installing $Package (latest) with Python $Python"
     Invoke-Uv tool install --upgrade --force --python $Python $Package
     Set-Shortcut
+    Confirm-OdbcDriver
     $version = & (Join-Path $BinDir 'dsmd.exe') --version
     if ($LASTEXITCODE) { throw "dsmd did not start after the install (exit $LASTEXITCODE)" }
     Test-Shadowed
     Write-Host ''
     Write-Host "Installed $version into $BinDir."
-    if (-not $Cli) { Write-Host 'Start dBsync from the Start menu.' }
+    Write-Host 'Start dBsync from the Start menu.'
     Write-Host 'Open a new terminal to use dsmd; dsmd update (or this installer) upgrades it.'
 }
 
@@ -222,10 +282,11 @@ function Uninstall-Dsmd {
     Set-UserPath -Remove
     Remove-Item $UvHome, $BinDir -Recurse -Force -ErrorAction SilentlyContinue
     Write-Host "dsmd removed. Your sign-ins and settings stay in $DsmdDir; delete that folder to remove them too."
+    Write-Host 'The SQLite ODBC driver stays installed; other programs may use it.'
 }
 
 try {
-    if ($Uninstall) { Uninstall-Dsmd } else { Install-Dsmd }
+    if ($OdbcDriver) { Install-OdbcDriver } elseif ($Uninstall) { Uninstall-Dsmd } else { Install-Dsmd }
 } catch {
     Write-Host "Installation failed: $_" -ForegroundColor Red
     if ($Pause) { Read-Host 'Press Enter to close' | Out-Null }
