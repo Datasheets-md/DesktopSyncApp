@@ -52,7 +52,7 @@ function Invoke-Tool($exe) {
 Invoke-Tool cl @flags /c sqlite3.c sqlite3odbc.c
 Invoke-Tool rc /nologo /I. /fo sqlite3odbc.res sqlite3odbc.rc
 Invoke-Tool link /nologo /DLL /RELEASE /OUT:sqlite3odbc.dll /DEF:sqlite3odbc.def sqlite3odbc.obj sqlite3.obj sqlite3odbc.res `
-    odbccp32.lib odbc32.lib user32.lib gdi32.lib comdlg32.lib advapi32.lib shell32.lib kernel32.lib
+    odbccp32.lib odbc32.lib legacy_stdio_definitions.lib user32.lib gdi32.lib comdlg32.lib advapi32.lib shell32.lib kernel32.lib
 
 Copy-Item sqlite3odbc.dll $out
 # The licence asks for its notice in every distribution

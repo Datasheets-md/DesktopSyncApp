@@ -13,6 +13,7 @@ jobs:
   odbc-driver:
     runs-on: windows-latest
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { arch: x64, msvc: amd64 }
