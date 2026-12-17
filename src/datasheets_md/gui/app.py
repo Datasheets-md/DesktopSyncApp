@@ -108,6 +108,10 @@ class Window(QWidget):
         self.update_label = QLabel()
         self.update_label.setWordWrap(True)
         self.update_button = QPushButton("Update now")
+        self.check_button = QPushButton("Check for updates")
+        # An app left open is told too, not only after a job (the check is cached for the hour)
+        self.update_timer = QTimer(self, interval=update.CHECK_EVERY * 1000, timeout=self.check_update)
+        self.update_timer.start()
         self.update_bar = QWidget()
         bar = QHBoxLayout(self.update_bar)
         bar.setContentsMargins(0, 0, 0, 0)
@@ -136,6 +140,8 @@ class Window(QWidget):
         actions = QHBoxLayout()
         actions.addWidget(self.pull_button)
         actions.addWidget(self.push_button)
+        actions.addStretch(1)
+        actions.addWidget(self.check_button)
         layout = QVBoxLayout(self)
         layout.addWidget(self.update_bar)
         layout.addLayout(form)
@@ -158,6 +164,7 @@ class Window(QWidget):
         self.pull_button.clicked.connect(self.do_pull)
         self.push_button.clicked.connect(self.do_push)
         self.update_button.clicked.connect(self.do_update)
+        self.check_button.clicked.connect(self.do_check_update)
         for key, box in self.toggles.items():
             box.toggled.connect(lambda checked, key=key: self.repo and self.repo.set_config(**{key: checked}))
         self.cad.activated.connect(lambda index: self.repo and self.repo.set_config(cad=self.cad.itemData(index)))
@@ -242,6 +249,19 @@ class Window(QWidget):
         self.checker = Worker(lambda say: update.available())
         self.checker.done.connect(self.show_update)
         self.checker.start()
+
+    def do_check_update(self):
+        def done(latest):
+            self.show_update(latest)
+            if not latest:
+                QMessageBox.information(self, APP_NAME, f"You have the latest version ({__version__}).")
+        self.check_button.setEnabled(False)
+        checker = Worker(lambda say: update.check_now())
+        checker.done.connect(done)
+        checker.failed.connect(lambda message: QMessageBox.warning(self, APP_NAME, f"Could not check for updates: {message}"))
+        checker.finished.connect(lambda: self.check_button.setEnabled(True))
+        self.manual_checker = checker        # kept, or Qt drops the running thread
+        checker.start()
 
     def show_update(self, latest):
         self.latest = latest
