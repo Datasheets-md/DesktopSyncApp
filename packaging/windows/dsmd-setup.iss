@@ -21,6 +21,9 @@ DisableProgramGroupPage=yes
 DisableReadyPage=yes
 InfoBeforeFile=info.rtf
 PrivilegesRequired=lowest
+; On by default since 6.7.0 and, by a bug fixed in 7, inherited by install.ps1: uv then
+; cannot traverse the Python junction it just made ("untrusted mount point", os error 448)
+RedirectionGuard=no
 OutputDir=Output
 OutputBaseFilename=dsmd-setup
 SetupIconFile=..\..\icon.ico
