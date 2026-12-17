@@ -74,105 +74,105 @@ def palette():
 
 
 STYLE = f"""
-* {{ font-family: "{BODY}"; font-size: 13px; color: {C['on']}; outline: none; }}
+* {{ font-family: "{BODY}"; font-size: 12px; color: {C['on']}; outline: none; }}
 QMainWindow, QDialog, QWidget#Page {{ background: {C['surface']}; }}
 QToolTip {{ background: {C['high']}; color: {C['on']}; border: 1px solid {C['hairline_strong']};
             border-radius: 8px; padding: 6px 8px; }}
 
-QMenuBar {{ background: {C['lowest']}; padding: 2px 6px; }}
-QMenuBar::item {{ background: transparent; color: {C['body']}; padding: 6px 10px; border-radius: 8px; }}
+QMenuBar {{ background: {C['lowest']}; padding: 1px 5px; }}
+QMenuBar::item {{ background: transparent; color: {C['body']}; padding: 4px 8px; border-radius: 6px; }}
 QMenuBar::item:selected {{ background: {C['high']}; color: {C['strong']}; }}
 QMenu {{ background: {C['container']}; border: 1px solid {C['hairline_strong']}; border-radius: 12px; padding: 6px; }}
-QMenu::item {{ padding: 8px 28px 8px 12px; border-radius: 8px; }}
+QMenu::item {{ padding: 5px 24px 5px 10px; border-radius: 6px; }}
 QMenu::item:selected {{ background: {C['selected']}; }}
 QMenu::item:disabled {{ color: {C['tertiary']}; }}
 QMenu::separator {{ height: 1px; background: {C['hairline']}; margin: 6px 4px; }}
 QMenu::indicator {{ width: 14px; height: 14px; left: 6px; }}
 
 QLabel {{ background: transparent; }}
-QLabel[role="h1"] {{ font-family: "{DISPLAY}"; font-size: 44px; font-weight: 700; color: {C['strong']}; }}
-QLabel[role="h2"] {{ font-family: "{DISPLAY}"; font-size: 30px; font-weight: 700; color: {C['strong']}; }}
-QLabel[role="h3"] {{ font-family: "{DISPLAY}"; font-size: 22px; font-weight: 700; color: {C['strong']}; }}
-QLabel[role="title"] {{ font-family: "{DISPLAY}"; font-size: 15px; font-weight: 600; color: {C['strong']}; }}
-QLabel[role="lead"] {{ font-size: 15px; color: {C['body']}; }}
-QLabel[role="muted"] {{ font-size: 12px; color: {C['secondary']}; }}
-QLabel[role="eyebrow"] {{ font-family: "{DISPLAY}"; font-size: 11px; font-weight: 600; color: {C['secondary']}; }}
-QLabel[role="mono"] {{ font-family: "{MONO}"; font-size: 13px; font-weight: 500; color: {C['strong']}; }}
-QLabel[role="kbd"] {{ font-family: "{MONO}"; font-size: 11px; color: {C['variant']}; background: {C['surface']};
-                      border: 1px solid {C['hairline_strong']}; border-radius: 6px; padding: 2px 6px; }}
-QLabel[role="glyph"] {{ font-family: "{ICONS}"; font-size: 22px; color: {C['azure']}; }}
-QLabel[role="avatar"] {{ font-family: "{DISPLAY}"; font-size: 12px; font-weight: 600; color: {C['primary_soft']};
+QLabel[role="h1"] {{ font-family: "{DISPLAY}"; font-size: 32px; font-weight: 700; color: {C['strong']}; }}
+QLabel[role="h2"] {{ font-family: "{DISPLAY}"; font-size: 26px; font-weight: 700; color: {C['strong']}; }}
+QLabel[role="h3"] {{ font-family: "{DISPLAY}"; font-size: 18px; font-weight: 700; color: {C['strong']}; }}
+QLabel[role="title"] {{ font-family: "{DISPLAY}"; font-size: 12px; font-weight: 600; color: {C['strong']}; }}
+QLabel[role="lead"] {{ font-size: 13px; color: {C['body']}; }}
+QLabel[role="muted"] {{ font-size: 11px; color: {C['secondary']}; }}
+QLabel[role="eyebrow"] {{ font-family: "{DISPLAY}"; font-size: 10px; font-weight: 600; color: {C['secondary']}; }}
+QLabel[role="mono"] {{ font-family: "{MONO}"; font-size: 12px; font-weight: 500; color: {C['strong']}; }}
+QLabel[role="kbd"] {{ font-family: "{MONO}"; font-size: 10px; color: {C['variant']}; background: {C['surface']};
+                      border: 1px solid {C['hairline_strong']}; border-radius: 6px; padding: 1px 5px; }}
+QLabel[role="glyph"] {{ font-family: "{ICONS}"; font-size: 16px; color: {C['azure']}; }}
+QLabel[role="avatar"] {{ font-family: "{DISPLAY}"; font-size: 10px; font-weight: 600; color: {C['primary_soft']};
                          background: {C['highest']}; border-radius: 16px; }}
-QLabel[role="count"] {{ font-family: "{DISPLAY}"; font-size: 11px; font-weight: 600; color: #ffffff;
-                        background: {C['primary_strong']}; border-radius: 8px; padding: 1px 7px; }}
-QLabel[badge] {{ font-family: "{ICONS}"; font-size: 14px; border-radius: 6px; qproperty-alignment: AlignCenter; }}
+QLabel[role="count"] {{ font-family: "{DISPLAY}"; font-size: 10px; font-weight: 600; color: #ffffff;
+                        background: {C['primary_strong']}; border-radius: 7px; padding: 0 6px; }}
+QLabel[badge] {{ font-family: "{ICONS}"; font-size: 12px; border-radius: 4px; qproperty-alignment: AlignCenter; }}
 QLabel[badge="mod"] {{ background: rgba(245,158,11,.16); color: {C['amber']}; }}
 QLabel[badge="add"] {{ background: rgba(34,197,94,.16); color: {C['green']}; }}
 QLabel[badge="del"], QLabel[badge="conflict"] {{ background: rgba(255,122,122,.16); color: {C['danger']}; }}
 QLabel[badge="warn"] {{ background: rgba(245,158,11,.16); color: {C['amber']}; }}
 QLabel[badge="info"] {{ background: rgba(164,201,255,.14); color: {C['azure']}; }}
 
-QPushButton {{ font-family: "{DISPLAY}"; font-size: 13px; font-weight: 500; color: {C['variant']};
-               background: transparent; border: 1px solid {C['hairline_strong']}; border-radius: 18px;
-               min-height: 34px; padding: 0 16px; }}
+QPushButton {{ font-family: "{DISPLAY}"; font-size: 12px; font-weight: 500; color: {C['variant']};
+               background: transparent; border: 1px solid {C['hairline_strong']}; border-radius: 12px;
+               min-height: 25px; padding: 0 12px; }}
 QPushButton:hover {{ background: {C['high']}; color: {C['strong']}; }}
 QPushButton:disabled {{ color: {C['tertiary']}; border-color: {C['hairline']}; }}
-QPushButton[kind="primary"] {{ background: {CTA}; border: 0; color: #ffffff; font-weight: 600; font-size: 14px;
-                               min-height: 42px; border-radius: 21px; padding: 0 22px; }}
+QPushButton[kind="primary"] {{ background: {CTA}; border: 0; color: #ffffff; font-weight: 600; font-size: 12px;
+                               min-height: 25px; border-radius: 12px; padding: 0 14px; }}
 QPushButton[kind="primary"]:hover {{ background: {C['primary_strong']}; }}
 QPushButton[kind="primary"]:disabled {{ background: {C['high']}; color: {C['tertiary']}; }}
-QPushButton[kind="tab"] {{ border: 0; border-radius: 16px; min-height: 32px; font-size: 14px; font-weight: 600;
+QPushButton[kind="tab"] {{ border: 0; border-radius: 12px; min-height: 24px; font-size: 12px; font-weight: 600;
                            color: {C['secondary']}; }}
 QPushButton[kind="tab"]:checked {{ background: {C['highest']}; color: {C['strong']}; }}
 QPushButton[kind="segment"] {{ border: 0; border-right: 1px solid {C['hairline']}; border-radius: 0;
                                padding: 0; text-align: left; }}
 QPushButton[kind="segment"]:hover, QPushButton[kind="segment"][open="true"] {{ background: {C['container']}; }}
-QPushButton[kind="action"] {{ border: 1px solid {C['hairline']}; border-radius: 16px; background: {C['container']};
-                              color: {C['strong']}; font-size: 15px; font-weight: 600; min-height: 68px;
-                              padding: 0 22px; text-align: left; }}
+QPushButton[kind="action"] {{ border: 1px solid {C['hairline']}; border-radius: 12px; background: {C['container']};
+                              color: {C['strong']}; font-size: 13px; font-weight: 600; min-height: 52px;
+                              padding: 0 16px; text-align: left; }}
 QPushButton[kind="action"]:hover {{ border-color: rgba(96,165,250,.35); }}
 QPushButton[kind="action"][primary="true"] {{ background: {CTA}; border: 0; color: #ffffff; }}
 QPushButton[kind="action"]:disabled {{ color: {C['tertiary']}; }}
-QPushButton[kind="avatar"] {{ border: 0; border-radius: 19px; min-height: 38px; max-height: 38px; min-width: 38px;
-                              max-width: 38px; padding: 0; background: {C['highest']}; color: {C['primary_soft']};
-                              font-weight: 600; font-size: 12px; }}
-QPushButton[kind="icon"] {{ min-width: 38px; max-width: 38px; min-height: 38px; max-height: 38px; padding: 0;
-                            border-radius: 19px; }}
+QPushButton[kind="avatar"] {{ border: 0; border-radius: 12px; min-height: 25px; max-height: 25px; min-width: 25px;
+                              max-width: 25px; padding: 0; background: {C['highest']}; color: {C['primary_soft']};
+                              font-weight: 600; font-size: 10px; }}
+QPushButton[kind="icon"] {{ min-width: 25px; max-width: 25px; min-height: 25px; max-height: 25px; padding: 0;
+                            border-radius: 12px; }}
 QPushButton[kind="link"] {{ border: 0; padding: 0; min-height: 0; color: {C['primary_soft']}; font-family: "{BODY}"; }}
 QPushButton[kind="link"]:hover {{ background: transparent; color: #ffffff; }}
 
 QLineEdit, QPlainTextEdit[role="field"] {{ background: {C['lowest']}; border: 1px solid {C['hairline_strong']};
-                                           border-radius: 10px; padding: 8px 12px; color: {C['strong']};
+                                           border-radius: 6px; padding: 3px 8px; color: {C['strong']};
                                            selection-background-color: {C['primary']}; }}
-QLineEdit {{ min-height: 20px; }}
+QLineEdit {{ min-height: 18px; }}
 QLineEdit:focus, QPlainTextEdit[role="field"]:focus {{ border-color: {C['primary']}; }}
 QLineEdit:disabled, QPlainTextEdit[role="field"]:disabled {{ border-color: {C['hairline']}; }}
-QLineEdit[pill="true"] {{ border-radius: 19px; padding-left: 14px; }}
+QLineEdit[pill="true"] {{ border-radius: 12px; padding-left: 6px; }}
 
-QCheckBox {{ spacing: 10px; color: {C['strong']}; font-size: 14px; }}
-QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 4px; border: 1px solid {C['hairline_strong']};
+QCheckBox {{ spacing: 8px; color: {C['strong']}; font-size: 12px; }}
+QCheckBox::indicator {{ width: 14px; height: 14px; border-radius: 4px; border: 1px solid {C['hairline_strong']};
                         background: {C['lowest']}; }}
 QCheckBox::indicator:checked {{ background: {C['primary']}; border-color: {C['primary']}; }}
 
 QFrame#Toolbar {{ background: {C['low']}; border-bottom: 1px solid {C['hairline']}; }}
 QFrame#Sidebar {{ background: {C['low']}; border-right: 1px solid {C['hairline']}; }}
-QFrame#Tabs {{ background: {C['container']}; border-radius: 20px; }}
-QFrame[card="true"] {{ background: {LEAK}; border-radius: 16px; }}
-QFrame[card="panel"] {{ background: {LEAK}; border: 1px solid {C['hairline']}; border-radius: 18px; }}
+QFrame#Tabs {{ background: {C['container']}; border-radius: 15px; }}
+QFrame[card="true"] {{ background: {LEAK}; border-radius: 12px; }}
+QFrame[card="panel"] {{ background: {LEAK}; border: 1px solid {C['hairline']}; border-radius: 12px; }}
 QFrame#CommitBox {{ background: {C['container']}; border-top: 1px solid {C['hairline_strong']}; }}
-QFrame[card="tip"] {{ background: rgba(59,130,246,.06); border: 1px dashed rgba(164,201,255,.35); border-radius: 16px; }}
+QFrame[card="tip"] {{ background: rgba(59,130,246,.06); border: 1px dashed rgba(164,201,255,.35); border-radius: 12px; }}
 QFrame[rule="top"] {{ border-top: 1px solid {C['hairline']}; }}
 QFrame[rule="bottom"] {{ border-bottom: 1px solid {C['hairline']}; }}
 QFrame#Banner {{ background: rgba(245,158,11,.10); border-bottom: 1px solid rgba(245,158,11,.25); }}
 QFrame#Banner[level="error"] {{ background: rgba(255,122,122,.10); border-bottom-color: rgba(255,122,122,.3); }}
-QFrame#Popup {{ background: {C['container']}; border: 1px solid {C['hairline_strong']}; border-radius: 16px; }}
+QFrame#Popup {{ background: {C['container']}; border: 1px solid {C['hairline_strong']}; border-radius: 12px; }}
 
-QListWidget {{ background: transparent; border: 0; padding: 0 8px; }}
-QListWidget::item {{ border-radius: 12px; margin: 1px 0; }}
+QListWidget {{ background: transparent; border: 0; padding: 0 6px; }}
+QListWidget::item {{ border-radius: 6px; margin: 0; }}
 QListWidget::item:hover {{ background: rgba(255,255,255,.03); }}
 QListWidget::item:selected {{ background: {C['selected']}; }}
-QListWidget#Nav::item {{ padding: 10px 12px; border-radius: 18px; color: {C['body']}; font-family: "{DISPLAY}";
-                         font-size: 14px; font-weight: 500; }}
+QListWidget#Nav::item {{ padding: 6px 10px; border-radius: 12px; color: {C['body']}; font-family: "{DISPLAY}";
+                         font-size: 12px; font-weight: 500; }}
 QListWidget#Nav::item:selected {{ background: {C['highest']}; color: {C['strong']}; }}
 
 QPlainTextEdit#Diff, QPlainTextEdit#Log {{ background: {C['surface']}; border: 0; font-family: "{MONO}";

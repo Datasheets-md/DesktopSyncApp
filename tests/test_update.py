@@ -166,7 +166,7 @@ def test_update_runs_the_upgrade(monkeypatch, capsys):
     monkeypatch.setattr(update, "latest_version", lambda timeout: "2.1.0")
     monkeypatch.setattr(update, "upgrade_command", lambda v: (["pip", "install", f"x=={v}"], None))
     ran = []
-    monkeypatch.setattr(update, "run", lambda argv: ran.append(argv) or 0)
+    monkeypatch.setattr(update, "run", lambda argv, restart=None: ran.append(argv) or 0)
     monkeypatch.setattr(update, "installed_version", lambda: "2.1.0")
     assert cli.main(["update", "--check", "--json"]) == 0 and not ran
     assert json.loads(capsys.readouterr().out)["latest"] == "2.1.0"
@@ -179,7 +179,7 @@ def test_an_upgrade_that_changed_nothing_is_an_error(monkeypatch, capsys):
     monkeypatch.setattr(update, "__version__", "2.0.0")
     monkeypatch.setattr(update, "latest_version", lambda timeout: "2.1.0")
     monkeypatch.setattr(update, "upgrade_command", lambda v: (["uv", "tool", "upgrade", "x"], None))
-    monkeypatch.setattr(update, "run", lambda argv: 0)      # "Nothing to upgrade", exit 0
+    monkeypatch.setattr(update, "run", lambda argv, restart=None: 0)      # "Nothing to upgrade", exit 0
     monkeypatch.setattr(update, "installed_version", lambda: "2.0.0")
     assert cli.main(["update"]) == cli.EXIT_ERROR
     assert "still 2.0.0" in capsys.readouterr().err
@@ -200,3 +200,16 @@ def test_server_426_says_how_to_update():
             return {"error": "client_upgrade_required", "message": "this server needs dsmd 2.0.0 or newer; run dsmd self-update"}
     err = _describe(R())
     assert err.status == 426 and "dsmd self-update" in str(err)
+
+
+def test_on_windows_a_good_update_starts_the_app_again(monkeypatch):
+    calls = []
+    monkeypatch.setattr(update.os, "name", "nt")
+    monkeypatch.setattr(update.subprocess, "CREATE_NEW_CONSOLE", 16, raising=False)
+    monkeypatch.setattr(update.subprocess, "Popen", lambda line, **kw: calls.append(line))
+    assert update.run(["uv", "tool", "upgrade", "datasheets-md-gui"],
+                      restart=[r"C:\t\Scripts\pythonw.exe", "-m", "datasheets_md.gui", "--foreground"]) is None
+    assert calls[0].endswith('uv tool upgrade datasheets-md-gui && start "" '
+                             r'C:\t\Scripts\pythonw.exe -m datasheets_md.gui --foreground || pause"')
+    update.run(["uv", "tool", "upgrade", "x"])           # dsmd update in a terminal: the console stays to be read
+    assert calls[1].endswith('uv tool upgrade x & pause"')
