@@ -1,6 +1,6 @@
 # datasheets-md-gui
 
-dBsync, the desktop app for [datasheets.md](https://datasheets.md).
+datasheets.md Desktop, the desktop app for [datasheets.md](https://datasheets.md).
 
 ```bash
 pip install datasheets-md-gui
