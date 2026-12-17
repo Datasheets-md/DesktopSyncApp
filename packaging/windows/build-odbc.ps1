@@ -14,7 +14,7 @@ $ProgressPreference = 'SilentlyContinue'
 $OdbcVersion = '0.99991'
 $OdbcSha256 = '4d94adb8d3cde1fa94a28aeb0dfcc7be73145bcdfcdf3d5e225434db31dc8a5c'
 $SqliteZip = '2026/sqlite-amalgamation-3550000.zip'
-$SqliteSha256 = 'd1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214'
+$SqliteSha256 = 'c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782'
 
 $work = Join-Path $env:RUNNER_TEMP "odbc-$Arch"
 $out = Join-Path $PSScriptRoot "odbc\$Arch"
