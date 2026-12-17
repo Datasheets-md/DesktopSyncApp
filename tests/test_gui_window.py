@@ -65,3 +65,15 @@ def test_push_sends_the_summary_and_description(window, repo, server):
     window.do_push()
     wait_for(lambda: not window.busy() and not window.rows)
     assert server.pushes and window.work.message.text() == ""
+
+
+def test_the_window_opens_centred_and_comes_back_where_it_was_left(window):
+    area = window.screen().availableGeometry()
+    assert window.width() <= max(1100, window.minimumWidth()) and window.height() <= max(720, window.minimumHeight())
+    assert abs(window.frameGeometry().center().x() - area.center().x()) <= 1
+    size = (window.width(), window.height())
+    window.close()
+    assert gui._prefs()["geometry"]
+    again = gui.Window()
+    assert (again.width(), again.height()) == size
+    again.close()
