@@ -68,6 +68,20 @@ def test_notice_asks_once_a_day_and_survives_being_offline(index, monkeypatch, t
     assert json.loads((tmp_path / "check.json").read_text())["latest"] is None
 
 
+def test_check_now_asks_past_the_cache_and_raises_when_offline(index, monkeypatch, tmp_path):
+    monkeypatch.setattr(update, "__version__", "2.0.0a9")
+    monkeypatch.setattr(update, "_cache_file", lambda: tmp_path / "check.json")
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("DSMD_NO_UPDATE_CHECK", raising=False)
+    (tmp_path / "check.json").write_text(json.dumps({"checked_at": time.time(), "index": update.index_url(),
+                                                     "latest": None}))
+    assert update.check_now() == "2.0.0a10" and len(index) == 1
+    assert update.available() == "2.0.0a10" and len(index) == 1      # the hourly check reads the answer
+    monkeypatch.setattr(update.requests, "get", lambda *a, **k: (_ for _ in ()).throw(update.requests.ConnectionError()))
+    with pytest.raises(update.requests.ConnectionError):
+        update.check_now()
+
+
 def test_every_command_ends_with_the_notice_also_for_agents(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(update, "available", lambda: "9.9.9")
     assert cli.main(["--json", "-C", str(tmp_path), "status"]) == cli.EXIT_ERROR     # not a working copy
