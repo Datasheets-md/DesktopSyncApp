@@ -34,79 +34,79 @@ jobs:
       - name: Build (Linux)
         if: matrix.os == 'ubuntu-latest'
         run: |
-          python -m PyInstaller --onefile --windowed --name dBsync \
-            --add-data "src/datasheets_md/gui/icon.png:." \
+          python -m PyInstaller --onefile --windowed --name "Datasheets.md" \
+            --collect-data datasheets_md \
             --icon src/datasheets_md/gui/icon.png \
-            --clean packaging/dbsync.py
-          chmod +x dist/dBsync
-          mv dist/dBsync "dist/dBsync-${{ steps.version.outputs.value }}"
+            --clean packaging/desktop_app.py
+          chmod +x dist/Datasheets.md
+          mv dist/Datasheets.md "dist/Datasheets.md-${{ steps.version.outputs.value }}"
 
           # Package as AppImage (recognizable, double-clickable Linux format)
           VERSION="${{ steps.version.outputs.value }}"
           curl -sL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool
-          APPDIR=dist/dBsync.AppDir
+          APPDIR=dist/Datasheets.md.AppDir
           mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/256x256/apps"
-          cp "dist/dBsync-${VERSION}" "$APPDIR/usr/bin/dBsync"
-          chmod +x "$APPDIR/usr/bin/dBsync"
-          cat > "$APPDIR/dBsync.desktop" <<EOF
+          cp "dist/Datasheets.md-${VERSION}" "$APPDIR/usr/bin/Datasheets.md"
+          chmod +x "$APPDIR/usr/bin/Datasheets.md"
+          cat > "$APPDIR/Datasheets.md.desktop" <<EOF
           [Desktop Entry]
-          Name=dBsync
-          Exec=dBsync
-          Icon=dbsync
+          Name=Datasheets.md
+          Exec=Datasheets.md
+          Icon=datasheets-md
           Type=Application
           Categories=Development;Engineering;
-          Comment=Sync components from Datasheets.md to KiCad
+          Comment=Your datasheets.md workspace on this computer
           EOF
-          cp "$APPDIR/dBsync.desktop" "$APPDIR/usr/share/applications/"
-          cp src/datasheets_md/gui/icon.png "$APPDIR/dbsync.png"
-          cp src/datasheets_md/gui/icon.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/dbsync.png"
+          cp "$APPDIR/Datasheets.md.desktop" "$APPDIR/usr/share/applications/"
+          cp src/datasheets_md/gui/icon.png "$APPDIR/datasheets-md.png"
+          cp src/datasheets_md/gui/icon.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/datasheets-md.png"
           cat > "$APPDIR/AppRun" <<'EOF'
           #!/bin/bash
           HERE="$(dirname "$(readlink -f "${0}")")"
-          exec "${HERE}/usr/bin/dBsync" "$@"
+          exec "${HERE}/usr/bin/Datasheets.md" "$@"
           EOF
           chmod +x "$APPDIR/AppRun"
-          ARCH=x86_64 ./appimagetool --appimage-extract-and-run "$APPDIR" "dist/dBsync-${VERSION}.AppImage"
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run "$APPDIR" "dist/Datasheets.md-${VERSION}.AppImage"
 
       - name: Build (macOS)
         if: matrix.os == 'macos-latest'
         run: |
-          python -m PyInstaller --onedir --windowed --name dBsync \
-            --add-data "src/datasheets_md/gui/icon.png:." \
+          python -m PyInstaller --onedir --windowed --name "Datasheets.md" \
+            --collect-data datasheets_md \
             --icon icon-windowed.icns \
-            --clean packaging/dbsync.py
-          rm -rf dist/dBsync
-          mv dist/dBsync.app "dist/dBsync-${{ steps.version.outputs.value }}.app"
-          ( cd dist && zip -ry "dBsync-${{ steps.version.outputs.value }}.zip" "dBsync-${{ steps.version.outputs.value }}.app" )
+            --clean packaging/desktop_app.py
+          rm -rf dist/Datasheets.md
+          mv dist/Datasheets.md.app "dist/Datasheets.md-${{ steps.version.outputs.value }}.app"
+          ( cd dist && zip -ry "Datasheets.md-${{ steps.version.outputs.value }}.zip" "Datasheets.md-${{ steps.version.outputs.value }}.app" )
 
       - name: Build (Windows)
         if: matrix.os == 'windows-latest'
         shell: bash
         run: |
-          python -m PyInstaller --onefile --windowed --name dBsync \
-            --add-data "src/datasheets_md/gui/icon.png;." \
+          python -m PyInstaller --onefile --windowed --name "Datasheets.md" \
+            --collect-data datasheets_md \
             --icon icon.ico \
-            --clean packaging/dbsync.py
-          mv dist/dBsync.exe "dist/dBsync-${{ steps.version.outputs.value }}.exe"
+            --clean packaging/desktop_app.py
+          mv dist/Datasheets.md.exe "dist/Datasheets.md-${{ steps.version.outputs.value }}.exe"
 
       - name: Upload Linux artifact
         if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v4
         with:
-          name: dBsync-linux
-          path: dist/dBsync-${{ steps.version.outputs.value }}.AppImage
+          name: Datasheets.md-linux
+          path: dist/Datasheets.md-${{ steps.version.outputs.value }}.AppImage
 
       - name: Upload macOS artifact
         if: matrix.os == 'macos-latest'
         uses: actions/upload-artifact@v4
         with:
-          name: dBsync-macos
-          path: dist/dBsync-${{ steps.version.outputs.value }}.zip
+          name: Datasheets.md-macos
+          path: dist/Datasheets.md-${{ steps.version.outputs.value }}.zip
 
       - name: Upload Windows artifact
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v4
         with:
-          name: dBsync-windows
-          path: dist/dBsync-${{ steps.version.outputs.value }}.exe
+          name: Datasheets.md-windows
+          path: dist/Datasheets.md-${{ steps.version.outputs.value }}.exe

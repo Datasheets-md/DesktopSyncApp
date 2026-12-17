@@ -127,5 +127,7 @@ pip install -e ".[gui,test]"
 pytest
 ```
 
-Standalone dBsync binaries (no Python needed) are built by
-`.github/workflows/build.yml` with PyInstaller from `packaging/dbsync.py`.
+Standalone desktop binaries (no Python needed) are built by
+`.github/workflows/build.yml` with PyInstaller from `packaging/desktop_app.py`.
+The app's fonts and icons are subset into `src/datasheets_md/gui/assets/` by
+`packaging/gui_assets.py` (rerun it after adding an icon).
