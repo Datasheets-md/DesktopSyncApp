@@ -60,11 +60,14 @@ class FakeServer:
         # A server with component revisions: a cursor, `since`, `deleted`.
         self.incremental = False
         self.changes, self.deletions, self.since_seen = [], [], []
+        # Each part's revision (moved by touch) and the CAD epoch (cad_delivery.cad_epoch).
+        self.revisions, self.cad_epoch = {}, "e1"
         # Open updates from the public part: {uuid: {uuid, from_revision, to_revision, rows}}.
         self.updates, self.decisions = {}, []
 
     def touch(self, uuid):
         self.changes.append(uuid)
+        self.revisions[uuid] = self.revisions.get(uuid, 1) + 1
 
     def delete(self, uuid):
         del self.parts[uuid]
@@ -81,8 +84,9 @@ class FakeServer:
         if path == "/workspace/sync/manifest/":
             out = {"renderer": "R1", "workspace": {"id": 7, "name": "Test"},
                    "settings": {p: etag(t) for p, t in self.settings.items()},
-                   "parts": [{"uuid": u, "path": p["path"], "files": {n: etag(t) for n, t in p["files"].items()}}
-                             for u, p in self.parts.items()],
+                   "cad_epoch": self.cad_epoch,
+                   "parts": [{"uuid": u, "path": p["path"], "revision": self.revisions.get(u, 1),
+                              "files": {n: etag(t) for n, t in p["files"].items()}} for u, p in self.parts.items()],
                    "datasheets": {f: {"etag": etag(d["text"]), "part": d["part"]}
                                   for f, d in self.datasheets.items() if not d.get("document")},
                    # an additional document carries its own PDF

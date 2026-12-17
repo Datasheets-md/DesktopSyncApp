@@ -241,6 +241,7 @@ def clone(client, workspace_ident, directory, parts=None, say=_quiet):
             raise
         del repo.state["incomplete"]
         repo.state["cursor"] = manifest.get("cursor")
+        repo.state["cad_epoch"] = manifest.get("cad_epoch")
         _remember_upstream(repo, manifest)
         repo.save()
         error = _try_library(repo, client, say)
@@ -255,7 +256,8 @@ def _clone_files(repo, client, manifest, say):
     parts = repo.parts()
     wanted = {}
     for part in manifest["parts"]:
-        parts.setdefault(part["uuid"], {"path": part["path"], "files": {}})["path"] = part["path"]
+        entry = parts.setdefault(part["uuid"], {"path": part["path"], "files": {}})
+        entry.update(path=part["path"], revision=part.get("revision"))
         for name, etag in _wanted(part["files"]).items():
             wanted[f"{part['path']}/{name}"] = (part["uuid"], name, etag)
     wanted.update({path: (None, path, etag) for path, etag in manifest["settings"].items()})
@@ -427,6 +429,9 @@ def pull(repo, client, *, rebuild_library=False, say=_quiet):
     manifest, pending = saved["manifest"], saved["pending"]
     report = {**summary, "conflicts": [], "merged": [], "saved_local": [], "kept": [], "warnings": []}
     parts = repo.parts()
+    # the parts whose CAD may have moved: a new revision (a file, the datasheet link, ...)
+    revised = {p["uuid"] for p in manifest["parts"] if (parts.get(p["uuid"]) or {}).get("revision") != p.get("revision")}
+    gone = _gone(manifest, parts)
     _drop_part_copies(repo, report)
     for part in manifest["parts"]:
         uuid = part["uuid"]
@@ -440,6 +445,7 @@ def pull(repo, client, *, rebuild_library=False, say=_quiet):
                 continue
         if entry is None:
             entry = parts[uuid] = {"path": part["path"], "files": {}}
+        entry["revision"] = part.get("revision")
         wanted = _wanted(part["files"])
         for name in list(entry["files"]):
             if name not in wanted:                          # the server no longer has this file
@@ -467,8 +473,9 @@ def pull(repo, client, *, rebuild_library=False, say=_quiet):
         _merge_into(repo, path, name, repo.read(repo.incoming(path)), True, report)
         family.setdefault(folder, {})[name] = etag
     _drop_family_files(repo, manifest, report)
+    pdfs_before = json.dumps(repo.state.get("pdfs") or {}, sort_keys=True)
     report["pdfs"] = _sync_pdfs(repo, client, manifest, say)
-    for uuid in _gone(manifest, parts):
+    for uuid in gone:
         entry = parts.pop(uuid)
         dirty = [n for n in entry["files"] if not _unmodified(repo, f"{entry['path']}/{n}")]
         if not dirty:                       # dsmd package's drawing goes with the folder
@@ -480,14 +487,24 @@ def pull(repo, client, *, rebuild_library=False, say=_quiet):
             report["warnings"].append(f"{entry['path']} was removed on the server but has local edits; kept, untracked")
     repo.state["renderer"] = manifest["renderer"]
     repo.state["cursor"] = manifest.get("cursor")
+    repo.state["cad_epoch"] = manifest.get("cad_epoch")
+    # a delta lists only what moved; a full manifest (sparse copy, older server) re-reads every part's CAD
+    _mark_library(repo, revised if manifest["delta"] else None, gone)
     repo.save()
     shutil.rmtree(repo.dot / "incoming", ignore_errors=True)
     changed = summary["changed_files"] or summary["new_parts"] or summary["removed_parts"] or dropped
     _refresh_cad_tool(repo, client, say)
-    if changed or rebuild_library or library_missing(repo):
+    report["library_built"] = bool(changed or rebuild_library or library_missing(repo) or revised or gone
+                                   or repo.state.get("cad_epoch") != repo.state.get("library_epoch"))
+    if report["library_built"]:
+        if rebuild_library:
+            _mark_library(repo, None)
         report["library_error"] = _try_library(repo, client, say)
         if report["library_error"]:
             report["warnings"].append(report["library_error"])
+    report["up_to_date"] = not (changed or report["library_built"] or summary["changed_datasheets"]
+                                or summary["moved_parts"] or report["conflicts"]
+                                or json.dumps(repo.state.get("pdfs") or {}, sort_keys=True) != pdfs_before)
     return report
 
 
@@ -559,8 +576,22 @@ def library_formats(repo):
     return [name for name in library.CAD_FORMATS if name in picked]
 
 
+def _mark_library(repo, changed, gone=()):
+    """Note the parts whose CAD the next library build re-reads (None: all of them). Kept in the
+    state until a build finishes, so a pull whose build failed loses none."""
+    dirty = repo.state.get("library_dirty") or {"changed": [], "gone": []}
+    if changed is None or dirty["changed"] is None:
+        dirty["changed"] = None
+    else:
+        dirty["changed"] = sorted(set(dirty["changed"]) | set(changed))
+    dirty["gone"] = sorted(set(dirty["gone"]) | set(gone))
+    repo.state["library_dirty"] = dirty
+
+
 def build_library(repo, client, say=_quiet):
-    """`library_pending` stays set until a build finishes, so the next pull tries again."""
+    """`library_pending` stays set until a build finishes, so the next pull tries again. Only
+    the parts `_mark_library` noted are re-read, unless the server's cad_epoch moved since the
+    last build or none finished (Redmine #1240)."""
     cfg, formats = repo.config(), library_formats(repo)
     tool = repo.state.get("workspace_cad_tool")
     if cfg["cad"] == "workspace" and tool and tool not in library.CAD_FORMATS:
@@ -568,11 +599,15 @@ def build_library(repo, client, say=_quiet):
             "building the KiCad library")
     repo.state["library_pending"] = True
     repo.save()
+    dirty = repo.state.get("library_dirty") or {"changed": [], "gone": []}
     result = library.build(client, str(repo.working(LIBRARY_DIR)), formats=formats, sqlite=cfg["sqlite"],
-                           cache_dir=str(repo.dot / "cache"), say=say)
+                           cache_dir=str(repo.dot / "cache"), say=say,
+                           delta={"epoch": repo.state.get("cad_epoch"), **dirty})
     repo.state["library"] = result["files"]
     repo.state["library_outputs"] = {"cad": formats, "sqlite": cfg["sqlite"]}
-    del repo.state["library_pending"]
+    repo.state["library_epoch"] = repo.state.get("cad_epoch")
+    for key in ("library_pending", "library_dirty"):
+        repo.state.pop(key, None)
     repo.save()
     return result
 
@@ -773,7 +808,7 @@ def push(repo, client, message, say=_quiet):
     result = {"applied": [], "stale": [], "rejected": []}
     if not items and not settings and not datasheets and not families:
         return result
-    cad_changed = False
+    cad_changed, cad_parts = False, set()
     # one request when only settings changed; none when only datasheets did (an empty push is a 400)
     for start in range(0, len(items) or (1 if settings else 0), BATCH_PARTS):
         batch = items[start:start + BATCH_PARTS]
@@ -793,6 +828,7 @@ def push(repo, client, message, say=_quiet):
                     repo.put(served, file["content"])
                     repo.state["settings"][served] = file["etag"]
                 cad_changed = True               # the mapping and symbol style feed the KiCad library
+                cad_parts = None
         sent = {item["uuid"]: item for item in batch}
         for outcome in response["parts"]:
             uuid = outcome["uuid"]
@@ -807,7 +843,10 @@ def push(repo, client, message, say=_quiet):
                 name = path.rsplit("/", 1)[-1]
                 repo.put(f"{entry['path']}/{name}", body["content"])
                 entry["files"][name] = body["etag"]
-            cad_changed |= bool({"pins.csv", "cad.yaml"} & set(sent[uuid]["files"]))
+            if {"pins.csv", "cad.yaml"} & set(sent[uuid]["files"]):
+                cad_changed = True
+                if cad_parts is not None:
+                    cad_parts.add(uuid)
     folders = sorted(datasheets)
     for start in range(0, len(folders), BATCH_PARTS):      # after the parts: a part edit can rename a folder
         batch = {folder: datasheets[folder] for folder in folders[start:start + BATCH_PARTS]}
@@ -836,6 +875,7 @@ def push(repo, client, message, say=_quiet):
     if added_parts:                 # a new ordering row is a new part: bring its folder in
         result["pull"] = pull(repo, client, say=say)
     elif cad_changed:
+        _mark_library(repo, cad_parts)
         build_library(repo, client, say)
     return result
 

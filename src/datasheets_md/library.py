@@ -68,11 +68,20 @@ def _pick(params, keys):
     return next((p["value"] for p in params if p["key"].strip().lower() in keys), "")
 
 
-def fetch_cad(client, say=print, ecad="kicad"):
-    """Every part's CAD, CAD_PAGE parts per call. A server without paging answers everything at once."""
+def fetch_cad(client, say=print, ecad="kicad", uuids=None):
+    """Every part's CAD (or only `uuids`'), CAD_PAGE parts per call. A server without paging
+    answers everything at once."""
+    if uuids is not None:
+        uuids = sorted(uuids)
+        return [part for start in range(0, len(uuids), CAD_PAGE)
+                for part in _cad_pages(client, say, ecad, {"parts": ",".join(uuids[start:start + CAD_PAGE])})]
+    return _cad_pages(client, say, ecad, {})
+
+
+def _cad_pages(client, say, ecad, extra):
     parts, page = [], 1
     while True:
-        params = {"limit": CAD_PAGE, "page": page, **({"ecad": ecad} if ecad != "kicad" else {})}
+        params = {"limit": CAD_PAGE, "page": page, **({"ecad": ecad} if ecad != "kicad" else {}), **extra}
         payload = client.get("/workspace/components/cad-export/", params=params, retry_timeouts=False) or {}
         parts += payload.get("parts") or []
         if "total_count" in payload:
@@ -105,6 +114,49 @@ def fetch_components(client, say=print):
         if not payload.get("has_next"):
             return components
         page += 1
+
+
+def cad_entries(client, cache_dir, ecad, delta=None, say=print):
+    """Every part's cad-export entry for `ecad`, in part-number order (Redmine #1240).
+
+    The entries are kept one file per part in `cache_dir/entries/<ecad>/`. `delta`
+    ({"epoch", "changed", "gone"}, from the sync manifest) re-reads only the `changed`
+    parts and drops the `gone` ones; every part is read again when there is no delta,
+    when `changed` is None, or when the entries were kept under another `epoch` (a style,
+    mapping or writer change on the server)."""
+    folder = os.path.join(cache_dir, "entries", ecad)
+    epoch = (delta or {}).get("epoch")
+    try:
+        with open(os.path.join(folder, "epoch"), encoding="utf-8") as fh:
+            kept = fh.read()
+    except OSError:
+        kept = None
+    entries = {}
+    if delta is None or delta.get("changed") is None or not epoch or kept != epoch:
+        shutil.rmtree(folder, ignore_errors=True)
+        fresh, gone = fetch_cad(client, say, ecad), set()
+    else:
+        for name in os.listdir(folder):
+            if name.endswith(".json"):
+                with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                    entries[name[:-5]] = json.load(fh)
+        changed = set(delta["changed"])
+        gone = set(delta.get("gone") or ()) | changed     # a changed part the export no longer lists is gone too
+        fresh = fetch_cad(client, say, ecad, uuids=changed) if changed else []
+        say(f"  library/ {'Altium ' if ecad == 'altium' else ''}CAD: {len(fresh)} changed, "
+            f"{len(entries.keys() - gone)} unchanged")
+    os.makedirs(folder, exist_ok=True)
+    for uuid in gone:
+        entries.pop(uuid, None)
+        if os.path.exists(os.path.join(folder, f"{uuid}.json")):
+            os.remove(os.path.join(folder, f"{uuid}.json"))
+    for part in fresh:
+        entries[part["uuid"]] = part
+        with open(os.path.join(folder, f"{part['uuid']}.json"), "w", encoding="utf-8") as fh:
+            json.dump(part, fh)
+    with open(os.path.join(folder, "epoch"), "w", encoding="utf-8") as fh:
+        fh.write(epoch or "")
+    return sorted(entries.values(), key=lambda p: (p.get("part_number") or "", p["uuid"]))
 
 
 # ----- SQLite ------------------------------------------------------------------------
@@ -403,11 +455,12 @@ def _remove_altium(out_dir):
             os.remove(os.path.join(out_dir, name))
 
 
-def build_altium(client, out_dir, cache_dir, say=print):
+def build_altium(client, out_dir, cache_dir, say=print, delta=None):
+    # cache_dir: the build's cache; the Altium files are kept in its altium/, the entries in entries/
     """datasheets.SchLib + datasheets.PcbLib. Returns ({relpath: sha256}, symbols, footprints,
     {part_number: {altium_symbol, altium_footprint}})."""
-    parts = fetch_cad(client, say, ecad="altium")
-    files = _altium_files(client, parts, cache_dir, say)
+    parts = cad_entries(client, cache_dir, "altium", delta, say)
+    files = _altium_files(client, parts, os.path.join(cache_dir, "altium"), say)
     _remove_altium(out_dir)
     if not any(sch or pcb for sch, pcb in files):
         return {}, 0, 0, {}
@@ -440,13 +493,17 @@ def _remove_kicad(out_dir):
     shutil.rmtree(os.path.join(out_dir, f"{LIB}.pretty"), ignore_errors=True)
 
 
-def build(client, out_dir, *, formats=("kicad",), sqlite=True, cache_dir=None, say=print):
+def build(client, out_dir, *, formats=("kicad",), sqlite=True, cache_dir=None, delta=None, say=print):
     """Regenerate out_dir with the CAD `formats` (of CAD_FORMATS) and, with `sqlite`, the
-    parameter database; a format not asked for is removed. Returns {"files": {relpath: sha256},
-    "components", "tables", "symbols", "footprints"} -- the hashes of the outputs, so `status`
-    can tell when one was edited by hand."""
+    parameter database; a format not asked for is removed. `delta` (cad_entries) re-reads
+    only the changed parts' CAD. Returns {"files": {relpath: sha256}, "components", "tables",
+    "symbols", "footprints"} -- the hashes of the outputs, so `status` can tell when one was
+    edited by hand."""
     kicad, altium = "kicad" in formats, "altium" in formats
     cache_dir = cache_dir or os.path.join(out_dir, ".cad-cache")
+    for name, wanted in (("kicad", kicad), ("altium", altium)):
+        if not wanted:              # entries not kept up to date while a format is off
+            shutil.rmtree(os.path.join(cache_dir, "entries", name), ignore_errors=True)
     if not kicad:
         _remove_kicad(out_dir)
     if not altium:
@@ -456,13 +513,12 @@ def build(client, out_dir, *, formats=("kicad",), sqlite=True, cache_dir=None, s
     os.makedirs(out_dir, exist_ok=True)
     say("Building library/...")
     components = fetch_components(client, say)
-    parts = fetch_cad(client, say) if kicad else []
+    parts = cad_entries(client, cache_dir, "kicad", delta, say) if kicad else []
     delivered = ref_map(parts) if kicad else {}
     columns = param_columns(components)
     hashes, symbols, footprints = {}, 0, 0
     if altium:
-        written, altium_symbols, altium_footprints, links = build_altium(
-            client, out_dir, os.path.join(cache_dir, "altium"), say)
+        written, altium_symbols, altium_footprints, links = build_altium(client, out_dir, cache_dir, say, delta)
         hashes.update(written)
         for part_number, entry in links.items():
             delivered.setdefault(part_number, {}).update(entry)
