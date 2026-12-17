@@ -1,7 +1,7 @@
 """datasheets-md: the `dsmd` CLI and the dBsync GUI on one sync engine."""
 from pathlib import Path
 
-__version__ = "2.9.5"
+__version__ = "2.9.6"
 APP_NAME = "datasheets.md Desktop"
 
 

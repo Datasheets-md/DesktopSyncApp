@@ -1,6 +1,8 @@
 import json
+import os
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -113,6 +115,33 @@ def test_pipx_and_uv_installs_upgrade_through_their_tool(prefix):
     (prefix / "pipx_metadata.json").unlink()
     (prefix / "uv-receipt.toml").write_text("")
     assert update.upgrade_command("2.1.0") == (["/bin/uv", "tool", "upgrade", "datasheets-md-gui"], None)
+
+
+def test_the_installers_private_uv_upgrades_its_install(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    uv_home = tmp_path / ".datasheets-md" / "uv"
+    env = uv_home / "tools" / "datasheets-md-gui"
+    env.mkdir(parents=True)
+    (env / "uv-receipt.toml").write_text("")
+    exe = uv_home / ("uv.exe" if os.name == "nt" else "uv")
+    exe.write_text("")
+    monkeypatch.setattr(sys, "prefix", str(env))
+    monkeypatch.setattr(update.shutil, "which", lambda name: None)      # not on PATH
+    for key in ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "UV_PYTHON_INSTALL_DIR", "UV_CACHE_DIR"):
+        monkeypatch.delenv(key, raising=False)
+    assert update.upgrade_command("2.1.0") == ([str(exe), "tool", "upgrade", "datasheets-md-gui"], None)
+    assert os.environ["UV_TOOL_DIR"] == str(uv_home / "tools")
+
+
+def test_uv_off_path_is_found_where_its_installer_puts_it(prefix, monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(update.shutil, "which", lambda name: None)
+    (prefix / "uv-receipt.toml").write_text("")
+    assert update.upgrade_command("2.1.0")[0] is None
+    exe = tmp_path / ".local" / "bin" / ("uv.exe" if os.name == "nt" else "uv")
+    exe.parent.mkdir(parents=True)
+    exe.write_text("")
+    assert update.upgrade_command("2.1.0") == ([str(exe), "tool", "upgrade", "datasheets-md-gui"], None)
 
 
 def test_a_venv_upgrades_through_its_own_pip(prefix, monkeypatch):
