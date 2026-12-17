@@ -91,8 +91,8 @@ top of the CAD data tab:
 | `package_dimensions` | the body and lead dimensions the footprint is built from (the `package:<key>` lines; `dsmd package` draws them) | the package drawing and the dimension table beside it |
 | `pin_table` | every pin's number, name and electrical type | the pin table; `pins.csv` |
 | `pin_map` | which pins are on the symbol and which pad each pin is | the pinout figure; `pins.csv` (`on_symbol`), `cad.yaml` (`pad_map`, `pin_map`) |
-| `footprint` | the land pattern | the recommended land pattern; `cad.yaml` `footprint` |
-| `symbol` | the symbol you place | `cad.yaml` `symbol` |
+| `footprint` | the footprint you place, from the source `cad.yaml` `footprint_source` names | the package drawing, or the recommended land pattern; `cad.yaml` `footprint` |
+| `symbol` | the symbol you place, from the source `cad.yaml` `symbol_source` names | `cad.yaml` `symbol` |
 
 Only `review` of these lines is yours to change; their `name`, `value` and
 `version` say what the item is now. `sources` lists where to check it, most
@@ -124,6 +124,68 @@ lists fewer items. To review:
 A later change to an item's data (a pin renamed, the footprint swapped, a
 dimension corrected) reopens that item: after a pull its line says
 `unchecked` again with a new `version`.
+
+Package dimensions say what they still lack, so you can tell from the file
+alone what is left to fill in:
+
+    {"k":"cad:package_dimensions",...,"status":"incomplete","missing":["package:pitch"],"assumed":["package:height"],...}
+
+- `status`: `complete`, `incomplete` (fill in the lines `missing` names: each
+  is a line of the same file with `"value": null`) or `none` (the datasheet
+  gives no package drawing).
+- `assumed` names values the datasheet does not print but which are made of
+  ones it does (a height of standoff + body thickness); the footprint and
+  3D model are drawn with them. Check them.
+
+The recommended land pattern has a line of the same kind (see "Recommended
+land pattern"). The server works these out: after your push and a `dsmd
+pull` they show the new state.
+
+### Where the footprint comes from
+
+`cad.yaml` says which of three sources the part's footprint is, and what
+each would give now:
+
+    footprint_source: package
+    footprint_options:
+      glyph: available
+      package: available
+      land_pattern: incomplete
+
+- `glyph`: a library footprint (`footprint.base`): the part's own, else its
+  package's default one. Pick another in the web footprint editor.
+- `package`: generated from the package dimensions (IPC-7351B pads).
+- `land_pattern`: generated with the pads of the datasheet's recommended
+  land pattern. Only while it is `complete`.
+- `footprint_source: null`: the part has no footprint yet.
+
+`footprint_options` is the server's: `available`, `none`, or for
+`land_pattern` the recommended land pattern's status. To switch, change
+`footprint_source` and `dsmd push`; the server draws the footprint from that
+source as a new CAD revision (after the push's other edits, so land pattern
+letters filled in the same push count), and `dsmd pull` brings the new
+`footprint`. A source it cannot use is refused with the reason.
+
+### Where the symbol comes from
+
+`cad.yaml` says the same of the symbol:
+
+    symbol_source: generated
+    symbol_options:
+      public: available
+      glyph: none
+      generated: available
+
+- `public`: the public library part's symbol, taken as is (with its pin
+  table); this part keeps its own footprint.
+- `glyph`: a library symbol (`symbol.base`). `available` once the part has
+  one, in use or kept from before; pick one in the web symbol editor.
+- `generated`: a box drawn from the pin table in the workspace's symbol
+  style, pin moves made by hand kept on it.
+
+Change `symbol_source` and `dsmd push` to switch, then `dsmd pull`. The
+symbol it replaces is kept and comes back as it was when you switch back.
+A source it cannot use is refused with the reason.
 
 ### Package dimensions
 
@@ -194,6 +256,32 @@ empty lines: fill in each from the datasheet, check with `dsmd package`,
 then push. When the datasheet does not give one, leave it empty and tell the
 user which (the symbol as the drawing prints it: `D`, `E`, `b`, `L`, ...)
 and where you looked.
+
+### Recommended land pattern
+
+Some datasheets draw the recommended land pattern with letters only (`Z G X Y
+C1 C2`) and print the values in a table beside it. Such a part has one line
+per letter after the package lines, keyed `land:<letter>` (section
+`land_pattern`), after one line of the server's that says the recommended
+land pattern's state:
+
+    {"k":"land_pattern","section":"land_pattern","name":"Recommended land pattern","status":"incomplete","missing":["land:Y","land:C1"],...}
+    {"k":"land:X","section":"land_pattern","name":"Pad width","symbol":"X","nom":0.55,"unit":"mm","table":"table L1 ... row X",...}
+    {"k":"land:C1","section":"land_pattern","name":"Row span","symbol":"C1","value":null,"unit":"mm",...}
+
+`table` says where a value was read and `source` points at that table (or
+at the land pattern drawing). `"value": null` is a value not known yet;
+the `land_pattern` line lists these lines in `missing`; its
+`status` is `complete`, `incomplete`, `unusable` (`reason` says why) or
+`none` (the datasheet prints no land pattern; then it is the only line). Read each from the datasheet
+(`grep -n '<element_id>' parts/<family>/datasheet.md`, the drawing in
+`images/`), fill it in (`"nom": 0.8`, or `min` / `max` as printed), set
+`source` to the table you read it from, and push. The manufacturer's pads
+are drawn once the letters give the pad width (X), the pad length (Y) and
+the row span (C, or Z and G; a quad: C1 and C2). A value you type replaces
+the one read and is kept when the datasheet is read again; `null` clears it.
+Once it is `complete`, `footprint_source: land_pattern` in `cad.yaml` uses
+it (see "Where the footprint comes from").
 
 ## When the public part moves
 
