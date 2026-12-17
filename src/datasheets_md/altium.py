@@ -302,15 +302,25 @@ def merge_pcblib(libraries):
     return write_cfb(tree), renamed, notes
 
 
+def symbol_name(data):
+    """The component a one-component `.SchLib` holds (its LibRef)."""
+    return dict(_fields(_blocks(_tree(data)["FileHeader"])[0][1])).get(b"LibRef0", b"").decode("cp1252") or None
+
+
 def merge(parts):
-    """(schlib bytes, pcblib bytes, notes) from [(schlib bytes or None, pcblib bytes or None), ...]."""
+    """(schlib bytes, pcblib bytes, notes, links) from [(schlib bytes or None, pcblib bytes or None), ...].
+    `links` is a (symbol, footprint) name pair per part, as the merged libraries name them."""
     footprints = [(i, pcb) for i, (_, pcb) in enumerate(parts) if pcb]
     pcblib, renamed, notes = (merge_pcblib([pcb for _, pcb in footprints]) if footprints else (None, {}, []))
     by_part = {footprints[k][0]: names for k, names in renamed.items()}
     symbols = [(i, sch) for i, (sch, _) in enumerate(parts) if sch]
     schlib = merge_schlib([sch for _, sch in symbols],
                           {k: by_part[i] for k, (i, _) in enumerate(symbols) if i in by_part}) if symbols else None
-    return schlib, pcblib, notes
+    links = []
+    for i, (sch, pcb) in enumerate(parts):
+        footprint = footprint_names(pcb)[0] if pcb else None
+        links.append((symbol_name(sch) if sch else None, (by_part.get(i) or {}).get(footprint, footprint)))
+    return schlib, pcblib, notes, links
 
 
 # ----- CFB writer (main-api services/altium/cfb.py) ---------------------------------------

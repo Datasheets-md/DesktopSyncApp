@@ -1,6 +1,7 @@
 """The Altium library: per-part files from main-api (tests/fixtures/altium, written by its
 services/altium for three dev parts) joined into datasheets.SchLib + datasheets.PcbLib."""
 import io
+import sqlite3
 import struct
 from pathlib import Path
 from types import SimpleNamespace
@@ -51,7 +52,7 @@ def footprint_link(component):
 
 def test_each_part_keeps_its_component_and_one_footprint_per_name():
     parts = [part(pn) for pn in (*CAPS, DIODE)]
-    schlib, pcblib, notes = altium.merge(parts)
+    schlib, pcblib, notes, _ = altium.merge(parts)
     assert notes == []
     merged, values = streams(schlib), header(schlib)
     assert values[b"CompCount"] == b"3"
@@ -75,7 +76,7 @@ def test_each_part_keeps_its_component_and_one_footprint_per_name():
 
 def test_a_footprint_name_with_other_pads_is_written_again_and_its_symbol_follows():
     (sch_a, pcb_a), (sch_b, pcb_b) = part(CAPS[0]), part(CAPS[1])
-    schlib, pcblib, notes = altium.merge([(sch_a, pcb_a), (sch_b, with_pad_renamed(pcb_b, "1", "A"))])
+    schlib, pcblib, notes, _ = altium.merge([(sch_a, pcb_a), (sch_b, with_pad_renamed(pcb_b, "1", "A"))])
     name = "fpr_capacitor-smd-c-0402-1005metric"
     assert altium.footprint_names(pcblib) == [name, f"{name}_2"]
     assert notes == [f"footprint {name}: pads differ between parts, written again as {name}_2"]
@@ -88,7 +89,7 @@ def test_a_footprint_name_with_other_pads_is_written_again_and_its_symbol_follow
 
 
 def test_the_merged_files_read_back_as_cfb():
-    schlib, pcblib, _ = altium.merge([part(pn) for pn in (*CAPS, DIODE)])
+    schlib, pcblib, _, _ = altium.merge([part(pn) for pn in (*CAPS, DIODE)])
     for data in (schlib, pcblib):
         assert data[:8] == bytes.fromhex("D0CF11E0A1B11AE1") and olefile.isOleFile(io.BytesIO(data))
 
@@ -98,6 +99,7 @@ class AltiumServer:
 
     def __init__(self, pns):
         self.server = "https://api.test"
+        self.components = []
         self.files, self.parts, self.downloads = {}, [], []
         for pn in pns:
             folder = FIXTURES / pn
@@ -111,7 +113,7 @@ class AltiumServer:
 
     def get(self, path, params=None, raw=False, **_):
         if path == "/workspace/components/":
-            return {"components": [], "has_next": False}
+            return {"components": self.components, "has_next": False}
         if path == "/workspace/components/cad-export/":
             assert params["ecad"] == "altium"
             return {"parts": self.parts, "total_count": len(self.parts), "has_next": False}
@@ -133,6 +135,33 @@ def test_build_writes_the_library_and_downloads_only_what_changed(tmp_path):
     library.build(server, str(out), formats=("altium",), sqlite=False, cache_dir=str(cache), say=print)
     assert server.downloads == [] and (out / "datasheets.PcbLib").read_bytes() != first
     assert sorted(p.name for p in (cache / "altium").iterdir()) == sorted(f"h-{pn}" for pn in CAPS)
+
+
+def test_the_database_names_each_parts_symbol_and_footprint_and_altium_gets_a_dblib(tmp_path):
+    server = AltiumServer((*CAPS, DIODE))
+    server.components = [{"part_number": pn, "metadata": [{"category": "Capacitors" if pn in CAPS else "Diodes"}]}
+                         for pn in (*CAPS, DIODE)]
+    out = tmp_path / "library"
+    result = library.build(server, str(out), formats=("altium",), sqlite=True, cache_dir=str(tmp_path / "c"),
+                           say=print)
+    assert library.DBLIB in result["files"]
+    conn = sqlite3.connect(out / library.SQLITE)
+    rows = conn.execute('SELECT IPN, "Library Ref", "Library Path", "Footprint Ref", "Footprint Path" '
+                        'FROM Capacitors ORDER BY IPN').fetchall()
+    assert rows == [("04026D104KAT2A", "04026D104KAT2A_4f83ec68", "datasheets.SchLib",
+                     "fpr_capacitor-smd-c-0402-1005metric", "datasheets.PcbLib"),
+                    ("0402B473K250CT", "0402B473K250CT_818c9411", "datasheets.SchLib",
+                     "fpr_capacitor-smd-c-0402-1005metric", "datasheets.PcbLib")]
+    dblib = (out / library.DBLIB).read_bytes().decode()
+    assert f"Database={out / library.SQLITE};" in dblib
+    assert "[Table1]\r\nSchemaName=\r\nTableName=Capacitors\r\n" in dblib and "TableName=Diodes" in dblib
+    assert "UserWhereText=[IPN] = '{IPN}'" in dblib
+    assert ("FieldName=Diodes.Footprint Ref|TableNameOnly=Diodes|FieldNameOnly=Footprint Ref|FieldType=1"
+            "|ParameterName=[Footprint Ref]|") in dblib
+
+    library.build(type("C", (), {"get": lambda *a, **k: {"components": [], "has_next": False}})(), str(out),
+                  formats=(), sqlite=True, say=lambda _: None)
+    assert not (out / library.DBLIB).exists()
 
 
 def test_a_server_without_altium_export_is_said(tmp_path):
