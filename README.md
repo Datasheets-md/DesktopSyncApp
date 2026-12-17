@@ -103,7 +103,9 @@ pushed and sends the result straight back. Merges are by row key (`k`) and pin
 
 To use the library in KiCad, open `library/` as a project folder (the lib
 tables point at the symbols and footprints) or add `datasheets.kicad_dbl`
-as a database library (needs the SQLite ODBC driver).
+as a database library (needs the SQLite ODBC driver). Each footprint's STEP
+model sits next to it in `datasheets.pretty/`, downloaded only when the part's
+CAD changed (cached in `.dsmd/cache/kicad/`).
 
 To use it in Altium Designer, add `library/datasheets.SchLib` and
 `library/datasheets.PcbLib` to your project or to Installed libraries. Each

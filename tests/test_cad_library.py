@@ -71,3 +71,34 @@ def test_switching_format_removes_the_other_ones_files(repo, tmp_path):
                   formats=(), sqlite=True, say=lambda _: None)
     assert not (out / library.DBL).exists() and not (out / "datasheets.SchLib").exists()
     assert (out / library.SQLITE).exists()
+
+
+class KicadServer:
+    """cad-export (KiCad) whose footprint names its STEP `./R0805.step`, and the file it links."""
+    server = "https://api.test"
+
+    def __init__(self):
+        self.downloads = []
+        self.parts = [{"uuid": "u1", "part_number": "R1", "symbol_name": "R1", "kicad_sym": "",
+                       "kicad_mod": '(footprint "R0805"\n(model "./R0805.step"))\n', "footprint_ref": "datasheets:R0805",
+                       "manifest": {"realization_hash": "h1"},
+                       "files": [{"name": "R0805.kicad_mod", "url": "/f/R0805.kicad_mod"},
+                                 {"name": "R0805.step", "url": "/f/R0805.step"}]}]
+
+    def get(self, path, params=None, raw=False, **_):
+        if path == "/workspace/components/":
+            return {"components": [], "has_next": False}
+        if path == "/workspace/components/cad-export/":
+            return {"parts": self.parts, "has_next": False}
+        self.downloads.append(path)
+        return type("R", (), {"content": b"ISO-10303-21;"})()
+
+
+def test_the_footprints_step_model_is_written_next_to_it_and_cached(tmp_path):
+    server, out, cache = KicadServer(), tmp_path / "library", tmp_path / "cache"
+    result = library.build(server, str(out), sqlite=False, cache_dir=str(cache), say=lambda _: None)
+    assert (out / "datasheets.pretty" / "R0805.step").read_bytes() == b"ISO-10303-21;"
+    assert "datasheets.pretty/R0805.step" in result["files"]
+    assert server.downloads == ["https://api.test/f/R0805.step"]
+    library.build(server, str(out), sqlite=False, cache_dir=str(cache), say=lambda _: None)
+    assert len(server.downloads) == 1 and (out / "datasheets.pretty" / "R0805.step").exists()

@@ -569,7 +569,7 @@ def build_library(repo, client, say=_quiet):
     repo.state["library_pending"] = True
     repo.save()
     result = library.build(client, str(repo.working(LIBRARY_DIR)), formats=formats, sqlite=cfg["sqlite"],
-                           cache_dir=str(repo.dot / "cache" / "altium"), say=say)
+                           cache_dir=str(repo.dot / "cache"), say=say)
     repo.state["library"] = result["files"]
     repo.state["library_outputs"] = {"cad": formats, "sqlite": cfg["sqlite"]}
     del repo.state["library_pending"]
