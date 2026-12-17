@@ -80,6 +80,12 @@ QToolTip {{ background: {C['high']}; color: {C['on']}; border: 1px solid {C['hai
             border-radius: 8px; padding: 6px 8px; }}
 
 QMenuBar {{ background: {C['lowest']}; padding: 1px 5px; }}
+QFrame#TitleBar {{ background: {C['lowest']}; }}
+QFrame#TitleBar QMenuBar {{ background: transparent; padding: 0; }}
+QPushButton[kind="caption"] {{ font-family: "Segoe MDL2 Assets", "Segoe Fluent Icons"; font-size: 10px; border: 0;
+                               border-radius: 0; padding: 0; min-height: 0; color: {C['variant']}; background: transparent; }}
+QPushButton[kind="caption"]:hover, QPushButton[kind="caption"][hot="true"] {{ background: {C['high']}; color: {C['strong']}; }}
+QPushButton#Close:hover {{ background: #c42b1c; color: #ffffff; }}
 QMenuBar::item {{ background: transparent; color: {C['body']}; padding: 4px 8px; border-radius: 6px; }}
 QMenuBar::item:selected {{ background: {C['high']}; color: {C['strong']}; }}
 QMenu {{ background: {C['container']}; border: 1px solid {C['hairline_strong']}; border-radius: 12px; padding: 6px; }}
