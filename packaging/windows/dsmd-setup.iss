@@ -41,27 +41,67 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"
 Name: "{userdesktop}\dBsync"; Filename: "{%USERPROFILE}\.datasheets-md\bin\dsmd-gui.exe"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\icon.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{%USERPROFILE}\.datasheets-md\bin\dsmd-gui.exe"; Description: "Start dBsync"; Flags: postinstall nowait skipifsilent
+Filename: "{%USERPROFILE}\.datasheets-md\bin\dsmd-gui.exe"; Description: "Start dBsync"; Flags: postinstall nowait skipifsilent; Check: Installed
 
 [UninstallRun]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install.ps1"" -Uninstall"; RunOnceId: "dsmd"
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install.ps1"" -Uninstall -Yes"; Flags: runhidden; RunOnceId: "dsmd"
 
 [Code]
-// install.ps1 runs in a visible console: it downloads Python and dsmd (a minute or
-// two), may ask whether to remove other dsmd installs it found, and asks Windows for
-// admin rights only when the SQLite ODBC driver is missing.
+// install.ps1 runs hidden, its output streamed into a box on the Installing page
+// (ExecAndLogOutput, Inno Setup 6.3+): it downloads Python and dsmd (a minute or two),
+// removes other dsmd installs it finds, and asks Windows for admin rights only when the
+// SQLite ODBC driver is missing.
+const
+  EM_SCROLLCARET = $00B7;
+
+var
+  OutputMemo: TNewMemo;
+  Succeeded: Boolean;
+
+function Installed: Boolean;
+begin
+  Result := Succeeded;
+end;
+
+procedure InitializeWizard;
+begin
+  OutputMemo := TNewMemo.Create(WizardForm);
+  OutputMemo.Parent := WizardForm.InstallingPage;
+  OutputMemo.Left := WizardForm.ProgressGauge.Left;
+  OutputMemo.Top := WizardForm.ProgressGauge.Top + WizardForm.ProgressGauge.Height + ScaleY(12);
+  OutputMemo.Width := WizardForm.ProgressGauge.Width;
+  OutputMemo.Height := WizardForm.InstallingPage.ClientHeight - OutputMemo.Top;
+  OutputMemo.ReadOnly := True;
+  OutputMemo.ScrollBars := ssVertical;
+  OutputMemo.Font.Name := 'Consolas';
+end;
+
+procedure OnOutput(const S: String; const Error, FirstLine: Boolean);
+begin
+  OutputMemo.Lines.Add(S);
+  SendMessage(OutputMemo.Handle, EM_SCROLLCARET, 0, 0);
+  Log(S);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Params: String;
   ResultCode: Integer;
+  Why: String;
 begin
   if CurStep <> ssPostInstall then
     Exit;
-  Params := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\install.ps1') + '"';
-  if WizardSilent then
-    Params := Params + ' -Yes'
-  else
-    Params := Params + ' -Pause';
-  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, '', SW_SHOW, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
-    SuppressibleMsgBox('Installing dsmd failed; the console window showed why. Run the setup again to retry.', mbError, MB_OK, IDOK);
+  WizardForm.StatusLabel.Caption := 'Installing dBsync: downloading Python and the app, a minute or two...';
+  WizardForm.ProgressGauge.Style := npbstMarquee;
+  Succeeded := ExecAndLogOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\install.ps1') + '" -Yes',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode, @OnOutput) and (ResultCode = 0);
+  WizardForm.ProgressGauge.Style := npbstNormal;
+  OutputMemo.Lines.SaveToFile(ExpandConstant('{app}\install.log'));
+  if not Succeeded then begin
+    Why := '';
+    if OutputMemo.Lines.Count > 0 then
+      Why := OutputMemo.Lines[OutputMemo.Lines.Count - 1] + #13#10#13#10;
+    SuppressibleMsgBox('Installing dBsync failed:' + #13#10#13#10 + Why + 'The full output is in ' +
+      ExpandConstant('{app}\install.log') + '. Run the setup again to retry.', mbError, MB_OK, IDOK);
+  end;
 end;

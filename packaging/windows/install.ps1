@@ -24,7 +24,6 @@ param(
     [switch]$Yes,           # remove other dsmd installs without asking
     [switch]$KeepOthers,    # leave other dsmd installs alone
     [switch]$Uninstall,
-    [switch]$Pause,         # wait for Enter on failure (the setup .exe runs us in a console that closes)
     [switch]$OdbcDriver     # internal: the elevated half that installs the bundled ODBC driver
 )
 $ErrorActionPreference = 'Stop'
@@ -57,12 +56,13 @@ $UvEnv = @{
 }
 
 # Native commands report through their exit code: Windows PowerShell 5.1 turns their
-# stderr into errors, which 'Stop' would make fatal.
+# stderr into errors, which 'Stop' would make fatal. Their output goes out as plain lines,
+# which is what the setup shows in its window.
 function Invoke-Uv {
     $ErrorActionPreference = 'Continue'
     foreach ($k in $UvEnv.Keys) { Set-Item "env:$k" $UvEnv[$k] }
     try {
-        & $Uv @args
+        & $Uv @args 2>&1 | ForEach-Object { Write-Host $_ }
         if ($LASTEXITCODE) { throw "uv $($args -join ' ') failed (exit $LASTEXITCODE)" }
     } finally {
         foreach ($k in $UvEnv.Keys) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
@@ -141,7 +141,7 @@ function Remove-OtherInstalls {
     foreach ($o in $others) {
         if (-not $o.Exe) { Write-Warning "Remove this one by hand: $($o.What)"; continue }
         Write-Host "Removing $($o.What)"
-        & $o.Exe @($o.Args)
+        & $o.Exe @($o.Args) 2>&1 | ForEach-Object { Write-Host $_ }
         if ($LASTEXITCODE) { Write-Warning "Could not remove $($o.What) (exit $LASTEXITCODE)" }
     }
 }
@@ -245,7 +245,7 @@ function Confirm-OdbcDriver {
     $ps = Join-Path $env:SystemRoot 'Sysnative\WindowsPowerShell\v1.0\powershell.exe'     # the 64-bit one from a 32-bit process
     if (-not (Test-Path $ps)) { $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
     try {
-        $p = Start-Process $ps -Verb RunAs -Wait -PassThru -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -OdbcDriver"
+        $p = Start-Process $ps -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -OdbcDriver"
         if ($p.ExitCode) { throw "exit $($p.ExitCode)" }
     } catch {
         Write-Warning "The SQLite ODBC driver was not installed ($_); $without. Run the setup again to retry."
@@ -289,6 +289,5 @@ try {
     if ($OdbcDriver) { Install-OdbcDriver } elseif ($Uninstall) { Uninstall-Dsmd } else { Install-Dsmd }
 } catch {
     Write-Host "Installation failed: $_" -ForegroundColor Red
-    if ($Pause) { Read-Host 'Press Enter to close' | Out-Null }
     if ($PSCommandPath) { exit 1 }     # not under `irm | iex`: exit would close the user's window
 }
