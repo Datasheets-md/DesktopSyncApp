@@ -29,5 +29,5 @@ def main():
             print(text, file=sys.stderr)
         if sys.platform == "win32":
             import ctypes
-            ctypes.windll.user32.MessageBoxW(0, text, "dBsync could not start", 0x10)
+            ctypes.windll.user32.MessageBoxW(0, text, "datasheets.md Desktop could not start", 0x10)
         return 1

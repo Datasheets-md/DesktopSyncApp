@@ -2,7 +2,7 @@
 from pathlib import Path
 
 __version__ = "2.9.4"
-APP_NAME = "dBsync"
+APP_NAME = "datasheets.md Desktop"
 
 
 def user_dir():
