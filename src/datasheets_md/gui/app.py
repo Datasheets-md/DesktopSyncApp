@@ -1518,7 +1518,10 @@ class Window(QMainWindow):
                 return sync.pull(repo, client, say=say)
 
         def done(report):
-            self.say(f"Pulled {report['changed_files']} files; {len(report['conflicts'])} conflicts")
+            if report.get("up_to_date"):
+                self.say("Already up to date")
+            else:
+                self.say(f"Pulled {report['changed_files']} files; {len(report['conflicts'])} conflicts")
             for c in report["conflicts"]:
                 self.say(f"CONFLICT {c['path']} ({c['conflicts']} rows)")
             for w in report["warnings"]:
@@ -1532,6 +1535,8 @@ class Window(QMainWindow):
                                         "<<<<<<< markers in the files marked red, then push.", "error")
             elif report["warnings"] or report.get("library_error"):
                 self.alert.show_message("The pull finished with warnings.", "notice", "Activity log", self.show_log)
+            elif report.get("up_to_date"):
+                self.alert.show_message("You're up to date: nothing new on datasheets.md since your last pull.")
         self.run("Pull", job, done)
 
     def do_push(self):

@@ -118,7 +118,8 @@ def cmd_pull(args, out):
     repo, client = _repo_client(args)
     with repo.lock():
         report = sync.pull(repo, client, rebuild_library=args.library, say=out.say)
-    lines = [f"Pulled: {report['changed_files']} files, {report['changed_datasheets']} datasheets, "
+    lines = ["Already up to date." if report.get("up_to_date") else
+             f"Pulled: {report['changed_files']} files, {report['changed_datasheets']} datasheets, "
              f"{report['new_parts']} new parts, "
              f"{report['removed_parts']} removed, {report['moved_parts']} moved"]
     lines += [f"merged    {p}" for p in report["merged"]]
