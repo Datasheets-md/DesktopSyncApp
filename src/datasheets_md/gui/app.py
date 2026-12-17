@@ -119,7 +119,7 @@ def label(text="", role=None, wrap=False):
     return w
 
 
-def glyph_label(name, color=None, size=22):
+def glyph_label(name, color=None, size=16):
     w = label(glyph(name), "glyph")
     w.setStyleSheet(f"color: {color or C['azure']}; font-size: {size}px;")
     w.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
@@ -173,12 +173,12 @@ def page():
 def badge(kind, tip=""):
     w = label(glyph(BADGE_GLYPHS[kind]))
     w.setProperty("badge", kind)
-    w.setFixedSize(20, 20)
+    w.setFixedSize(16, 16)
     w.setToolTip(tip)
     return w
 
 
-def avatar(text, size=32):
+def avatar(text, size=25):
     w = label(text, "avatar")
     w.setFixedSize(size, size)
     w.setAlignment(Qt.AlignCenter)
@@ -219,7 +219,7 @@ class Elided(QLabel):
 class Row(QWidget):
     """A list row: an optional widget on the left, a title over a subtitle, an optional widget on the right."""
 
-    def __init__(self, title, sub="", left=None, right=None, title_role="mono", margins=(12, 9, 12, 9)):
+    def __init__(self, title, sub="", left=None, right=None, title_role="mono", margins=(10, 5, 10, 5)):
         super().__init__()
         self.title, self.sub = Elided(title, title_role, Qt.ElideRight), Elided(sub, "muted")
         self.sub.setVisible(bool(sub))
@@ -261,11 +261,11 @@ class Banner(QFrame):
         self.slot = None
         close = button("", "icon", self.hide, "close", C["secondary"])
         close.setToolTip("Dismiss")
-        row = box("h", spacing=12, margins=(20, 6, 12, 6), parent=self)
+        row = box("h", spacing=10, margins=(16, 4, 10, 4), parent=self)
         row.addWidget(self.text, 1)
         row.addWidget(self.action)
         row.addWidget(close)
-        self.setFixedHeight(52)
+        self.setFixedHeight(36)
         self.hide()
 
     def show_message(self, text, level="notice", action=None, slot=None):
@@ -289,15 +289,16 @@ class Segment(QPushButton):
         self.setFixedWidth(width)
         self.setCursor(Qt.PointingHandCursor)
         self.caption, self.value, self.sub = eyebrow(""), label("", "title"), label("", "muted")
+        self.value.setMinimumHeight(17)             # room for descenders below a 12 px line
         lead = glyph_label(icon_name)
-        row = box("h", lead, spacing=12, margins=(20, 0, 16, 0), parent=self)
-        row.addLayout(box("v", self.caption, self.value, self.sub, spacing=3), 1)
+        row = box("h", lead, spacing=10, margins=(12, 0, 10, 0), parent=self)
+        row.addLayout(box("v", self.caption, self.value, self.sub, spacing=1), 1)
         passive(lead, self.caption, self.value, self.sub)
         if chevron:
-            tail = glyph_label("chevron-down", C["secondary"], 20)
+            tail = glyph_label("chevron-down", C["secondary"], 14)
             row.addWidget(tail)
             passive(tail)
-        self.setMinimumHeight(64)
+        self.setMinimumHeight(50)
 
     def show_text(self, caption, value, sub=""):
         self.caption.setText(caption.upper())
@@ -399,7 +400,7 @@ class SignInPage(GlowPage):
     def __init__(self, win):
         super().__init__()
         logo = QLabel()
-        logo.setPixmap(QPixmap(str(theme.ASSETS / "logo.png")).scaled(72, 72, Qt.KeepAspectRatio,
+        logo.setPixmap(QPixmap(str(theme.ASSETS / "logo.png")).scaled(56, 56, Qt.KeepAspectRatio,
                                                                        Qt.SmoothTransformation))
         title = label("Welcome to datasheets.md", "h1", wrap=True)
         lead = label("Keep a folder on your computer in step with a datasheets.md workspace: datasheets, "
@@ -407,16 +408,15 @@ class SignInPage(GlowPage):
         self.sign_in = button("Sign in to datasheets.md  ", "primary", win.do_sign_in, "open-in-new", "#ffffff")
         self.sign_in.setLayoutDirection(Qt.RightToLeft)
         create = button("Create an account", slot=win.do_create_account)
-        create.setMinimumHeight(42)
         note = label("Sign-in opens in your browser, so the app never sees your password.", "muted", wrap=True)
         self.server = label("", "mono")
         self.server.setStyleSheet(f"color: {C['variant']}; font-weight: 400;")
         rule = frame(rule="top")
         server_row = box("h", glyph_label("server-outline", C["secondary"], 18), label("Server", "muted"),
                          self.server, button("Change", "link", win.do_change_server), None, spacing=10)
-        rule.setLayout(box("v", server_row, margins=(0, 18, 0, 0)))
+        rule.setLayout(box("v", server_row, margins=(0, 14, 0, 0)))
         left = QWidget()
-        left.setFixedWidth(540)
+        left.setFixedWidth(460)
         box("v", None, logo, 12, eyebrow("Desktop app"), title, lead, 12,
             box("h", self.sign_in, create, None, spacing=12), note, 16, rule, None, spacing=14, parent=left)
         cards = []
@@ -427,10 +427,10 @@ class SignInPage(GlowPage):
                                  ("swap-vertical", "Pull and push, like git",
                                   "Edit locally, then push your fixes back to the workspace.")):
             card = frame(card="true")
-            box("h", glyph_label(name, size=28), box("v", label(head, "title"), label(text, "muted", wrap=True),
-                                                    spacing=4), spacing=16, margins=(24, 20, 24, 20), parent=card)
+            box("h", glyph_label(name, size=22), box("v", label(head, "title"), label(text, "muted", wrap=True),
+                                                    spacing=3), spacing=14, margins=(18, 14, 18, 14), parent=card)
             cards.append(card)
-        box("h", left, 72, box("v", None, *cards, None, spacing=14), spacing=0, margins=(96, 0, 96, 0), parent=self)
+        box("h", left, 56, box("v", None, *cards, None, spacing=10), spacing=0, margins=(80, 0, 80, 0), parent=self)
 
     def set_server(self, server):
         self.server.setText(server.split("://", 1)[-1])
@@ -454,8 +454,8 @@ class StartPage(GlowPage):
         self.who = label("", "muted")
         self.back = button("Back to the working copy", slot=win.show_work)
         chip = frame(card="true")
-        chip.setStyleSheet("QFrame { border-radius: 22px; }")
-        box("h", self.avatar, self.who, spacing=10, margins=(6, 6, 16, 6), parent=chip)
+        chip.setStyleSheet("QFrame { border-radius: 16px; }")
+        box("h", self.avatar, self.who, spacing=8, margins=(4, 4, 12, 4), parent=chip)
         header = box("h", box("v", label("Let's get started", "h1"),
                               label("Clone a datasheets.md workspace to a folder on this computer, "
                                     "or open one you already have.", "lead", wrap=True), spacing=10),
@@ -464,7 +464,7 @@ class StartPage(GlowPage):
         self.filter.setProperty("pill", True)
         self.filter.addAction(icon("magnify", C["secondary"], 18), QLineEdit.LeadingPosition)
         self.filter.textChanged.connect(self.apply_filter)
-        refresh = button("", "icon", win.refresh_account, "refresh", C["variant"], 20)
+        refresh = button("", "icon", win.refresh_account, "refresh", C["variant"], 14)
         refresh.setToolTip("Refresh the list")
         self.list = list_widget()
         self.list.setStyleSheet("QListWidget { padding: 0; }")
@@ -473,21 +473,21 @@ class StartPage(GlowPage):
         self.empty = label("", "muted", wrap=True)
         left = box("v", box("h", self.filter, refresh, spacing=10), 8, eyebrow("Your workspaces"), self.list,
                    self.empty, spacing=8)
-        self.primary = button("", "action", self.do_primary, "download-outline", "#ffffff", 24)
+        self.primary = button("", "action", self.do_primary, "download-outline", "#ffffff", 20)
         self.primary.setProperty("primary", True)
         create = button("Create a new workspace on datasheets.md...", "action", win.do_create_workspace,
-                        "plus", C["azure"], 24)
+                        "plus", C["azure"], 20)
         local = button("Open a working copy already on this computer...", "action", win.do_open_folder,
-                       "folder-open-outline", C["azure"], 24)
+                       "folder-open-outline", C["azure"], 20)
         tip = frame(card="tip")
         tip_text = label("<b>Tip</b>&nbsp; Drop a working copy folder onto this window to open it.", "lead",
                          wrap=True)
-        box("h", glyph_label("lightbulb-on-outline", C["amber"]), tip_text, spacing=14, margins=(22, 18, 22, 18),
+        box("h", glyph_label("lightbulb-on-outline", C["amber"]), tip_text, spacing=12, margins=(16, 12, 16, 12),
             parent=tip)
         right = QWidget()
-        right.setFixedWidth(500)
+        right.setFixedWidth(420)
         box("v", self.primary, create, local, None, tip, spacing=12, parent=right)
-        outer = box("v", header, 32, spacing=0, margins=(72, 48, 72, 40), parent=self)
+        outer = box("v", header, 24, spacing=0, margins=(56, 40, 56, 32), parent=self)
         outer.addLayout(box("h", left, 40, right, spacing=0), 1)
 
     def show_workspaces(self, workspaces, local):
@@ -500,8 +500,8 @@ class StartPage(GlowPage):
             if w.get("is_default"):
                 meta += " · default"
             row = Row(w.get("name") or str(w["id"]), "", glyph_label("database-outline" if on_disk else
-                                                                    "cloud-outline", C["secondary"], 20),
-                      label(meta, "muted"), title_role="title", margins=(14, 12, 14, 12))
+                                                                    "cloud-outline", C["secondary"], 16),
+                      label(meta, "muted"), title_role="title", margins=(10, 6, 10, 6))
             item = add_row(self.list, row, {**w, "local": on_disk})
             if current and current["id"] == w["id"]:
                 self.list.setCurrentItem(item)
@@ -548,14 +548,14 @@ class WorkPage(QWidget):
         self.setObjectName("Page")
         self.win = win
         # toolbar
-        self.workspace = Segment("database-outline", 340)
-        self.cad = Segment("chip", 310)
-        self.pull = Segment("arrow-down-circle-outline", 300, chevron=False)
+        self.workspace = Segment("database-outline", 250)
+        self.cad = Segment("chip", 230)
+        self.pull = Segment("arrow-down-circle-outline", 230, chevron=False)
         self.workspace.clicked.connect(win.show_switcher)
         self.cad.clicked.connect(win.show_cad_menu)
         self.pull.clicked.connect(win.do_pull)
         toolbar = frame("Toolbar")
-        toolbar.setFixedHeight(64)
+        toolbar.setFixedHeight(50)
         box("h", self.workspace, self.cad, self.pull, None, spacing=0, parent=toolbar)
         self.notice = Banner()
 
@@ -563,9 +563,9 @@ class WorkPage(QWidget):
         self.tab_changes = button("", "tab")
         self.tab_history = button("History", "tab")
         self.tab_label, self.count = label("Changes"), label("0", "count")
-        self.tab_label.setStyleSheet("font-family: 'Space Grotesk'; font-size: 14px; font-weight: 600;")
+        self.tab_label.setStyleSheet("font-family: 'Space Grotesk'; font-size: 12px; font-weight: 600;")
         passive(self.tab_label, self.count)
-        box("h", None, self.tab_label, self.count, None, spacing=8, parent=self.tab_changes)
+        box("h", None, self.tab_label, self.count, None, spacing=6, parent=self.tab_changes)
         tabs_group = QButtonGroup(self)
         for i, tab in enumerate((self.tab_changes, self.tab_history)):
             tab.setCheckable(True)
@@ -573,7 +573,7 @@ class WorkPage(QWidget):
         self.tab_changes.setChecked(True)
         tabs_group.idClicked.connect(self.show_tab)
         tabs = frame("Tabs")
-        box("h", self.tab_changes, self.tab_history, spacing=0, margins=(4, 4, 4, 4), parent=tabs)
+        box("h", self.tab_changes, self.tab_history, spacing=0, margins=(3, 3, 3, 3), parent=tabs)
 
         # sidebar: changes
         self.filter = QLineEdit(placeholderText="Filter changed files")
@@ -582,7 +582,7 @@ class WorkPage(QWidget):
         self.filter.textChanged.connect(self.apply_filter)
         self.summary_line = label("", "muted")
         heading = frame(rule="bottom")
-        box("h", self.summary_line, margins=(20, 8, 20, 10), parent=heading)
+        box("h", self.summary_line, margins=(12, 2, 12, 6), parent=heading)
         self.changes = list_widget()
         self.changes.currentItemChanged.connect(lambda *_: win.show_selected_change())
         self.avatar = button("?", "avatar", win.show_account_menu)
@@ -590,15 +590,15 @@ class WorkPage(QWidget):
         self.message.textChanged.connect(lambda: win.update_push_button())
         self.description = QPlainTextEdit(placeholderText="Description (optional)")
         self.description.setProperty("role", "field")
-        self.description.setFixedHeight(110)
+        self.description.setFixedHeight(116)
         self.push = button("", "primary", win.do_push, "arrow-up-circle-outline", "#ffffff", 18)
         # The commit area of GitHub Desktop: flush with the sidebar, a rule above, no card around it.
         commit = frame("CommitBox")
         box("v", box("h", self.avatar, self.message, spacing=8), self.description, 4, self.push,
-            spacing=8, margins=(16, 14, 16, 16), parent=commit)
+            spacing=6, margins=(8, 8, 8, 8), parent=commit)
         commit.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         changes_panel = QWidget()
-        box("v", box("v", self.filter, margins=(16, 0, 16, 10)), heading, 6, self.changes, commit, spacing=0,
+        box("v", box("v", self.filter, margins=(8, 0, 8, 6)), heading, 4, self.changes, commit, spacing=0,
             parent=changes_panel)
 
         # sidebar: history
@@ -606,14 +606,14 @@ class WorkPage(QWidget):
         self.history.currentItemChanged.connect(lambda *_: win.show_selected_entry())
         self.history_note = label("", "muted", wrap=True)
         history_panel = QWidget()
-        box("v", self.history, box("v", self.history_note, margins=(20, 8, 20, 16)), spacing=0, parent=history_panel)
+        box("v", self.history, box("v", self.history_note, margins=(12, 6, 12, 10)), spacing=0, parent=history_panel)
 
         self.side = QStackedWidget()
         self.side.addWidget(changes_panel)
         self.side.addWidget(history_panel)
         sidebar = frame("Sidebar")
-        sidebar.setFixedWidth(340)
-        box("v", box("v", tabs, margins=(16, 16, 16, 12)), self.side, spacing=0, parent=sidebar)
+        sidebar.setFixedWidth(250)
+        box("v", box("v", tabs, margins=(8, 8, 8, 8)), self.side, spacing=0, parent=sidebar)
 
         # main: one changed file
         self.file_badge = badge("mod")
@@ -622,8 +622,8 @@ class WorkPage(QWidget):
         self.edit = button("Open in editor", slot=win.do_open_in_editor, icon_name="pencil-outline")
         self.reveal = button(REVEAL, slot=win.do_reveal_file, icon_name="folder-outline")
         file_head = frame(rule="bottom")
-        file_head.setFixedHeight(60)
-        head = box("h", self.file_badge, spacing=12, margins=(20, 0, 20, 0), parent=file_head)
+        file_head.setFixedHeight(40)
+        head = box("h", self.file_badge, spacing=8, margins=(12, 0, 12, 0), parent=file_head)
         head.addWidget(self.file_path, 1)
         for w in (self.file_stats, 8, self.pdf, self.edit, self.reveal):
             head.addSpacing(w) if isinstance(w, int) else head.addWidget(w)
@@ -647,7 +647,7 @@ class WorkPage(QWidget):
             action = button(text, "primary" if primary else None, slot)
             row = frame(**({"rule": "top"} if panel_rows else {}))
             box("h", box("v", label(title, "title"), keys, spacing=6), None, action, spacing=20,
-                margins=(24, 18, 24, 18), parent=row)
+                margins=(20, 14, 20, 14), parent=row)
             panel_rows.append(row)
         box("v", *panel_rows, spacing=0, parent=panel)
         column = QWidget()
@@ -664,10 +664,10 @@ class WorkPage(QWidget):
         self.entry_body.setTextInteractionFlags(Qt.TextSelectableByMouse)
         entry_head = frame(rule="bottom")
         box("h", box("v", self.entry_title, self.entry_meta, spacing=8), None, self.entry_open, spacing=16,
-            margins=(28, 24, 28, 20), parent=entry_head)
+            margins=(20, 16, 20, 14), parent=entry_head)
         entry_view = QWidget()
         box("v", entry_head, box("v", eyebrow("What changed"), self.entry_body, None, spacing=12,
-                                 margins=(28, 20, 28, 20)), spacing=0, parent=entry_view)
+                                 margins=(20, 16, 20, 16)), spacing=0, parent=entry_view)
 
         self.main = QStackedWidget()
         for view in (file_view, empty_view, entry_view):
@@ -695,7 +695,7 @@ class WorkspacePopup(QFrame):
     def __init__(self, win, entries):
         super().__init__(win, Qt.Popup)
         self.setObjectName("Popup")
-        self.setFixedWidth(420)
+        self.setFixedWidth(340)
         self.win = win
         self.filter = QLineEdit(placeholderText="Filter workspaces")
         self.filter.setProperty("pill", True)
@@ -707,11 +707,10 @@ class WorkspacePopup(QFrame):
         for heading, rows in entries:
             if not rows:
                 continue
-            add_row(self.list, box_widget(eyebrow(heading), margins=(12, 12, 12, 6)), None, selectable=False)
+            add_row(self.list, box_widget(eyebrow(heading), margins=(10, 8, 10, 4)), None, selectable=False)
             for row in rows:
                 mark = "check" if row.get("current") else row["icon"]
-                widget = Row(row["name"], row["sub"], glyph_label(mark, C["azure"], 20), title_role="title",
-                             margins=(12, 9, 12, 9))
+                widget = Row(row["name"], row["sub"], glyph_label(mark, C["azure"], 16), title_role="title")
                 widget.sub.setProperty("role", "mono")
                 widget.sub.setStyleSheet(f"font-size: 11px; font-weight: 400; color: {C['secondary']};")
                 add_row(self.list, widget, row)
@@ -719,8 +718,8 @@ class WorkspacePopup(QFrame):
         footer = frame(rule="top")
         box("h", button("Clone workspace", slot=self.closing(win.show_start), icon_name="download-outline"),
             button("Open folder", slot=self.closing(win.do_open_folder), icon_name="folder-open-outline"),
-            spacing=8, margins=(0, 14, 0, 0), parent=footer)
-        box("v", self.filter, self.list, footer, spacing=8, margins=(16, 16, 16, 16), parent=self)
+            spacing=6, margins=(0, 10, 0, 0), parent=footer)
+        box("v", self.filter, self.list, footer, spacing=6, margins=(10, 10, 10, 10), parent=self)
 
     def closing(self, slot):
         return lambda: (self.close(), slot())
@@ -752,12 +751,12 @@ class Options(QDialog):
         self.setWindowTitle("Options")
         self.resize(760, 560)
         nav = list_widget("Nav")
-        nav.setFixedWidth(200)
+        nav.setFixedWidth(180)
         for name, glyph_name in (("Account", "account-circle-outline"), ("Pull", "arrow-down-circle-outline"),
                                  ("Updates", "cog-outline")):
             QListWidgetItem(icon(glyph_name, C["variant"], 18), name, nav)
         nav_frame = frame("Sidebar")
-        nav_frame.setFixedWidth(216)
+        nav_frame.setFixedWidth(196)
         box("v", nav, margins=(8, 16, 8, 16), parent=nav_frame)
         pages = QStackedWidget()
         nav.currentRowChanged.connect(pages.setCurrentIndex)
@@ -766,7 +765,7 @@ class Options(QDialog):
         account = frame(card="true")
         account.setStyleSheet(f"QFrame {{ background: {C['high']}; }}")
         signed = _signed_in(win.server)
-        box("h", avatar(model.initials(me) if me else "?", 40),
+        box("h", avatar(model.initials(me) if me else "?", 32),
             box("v", label(model.display_name(me) if me else "Not signed in", "title"),
                 label(me.get("email") or "", "muted"), spacing=4), None,
             button("Sign out", slot=lambda: (self.reject(), win.do_sign_out())) if signed else
@@ -1287,7 +1286,7 @@ class Window(QMainWindow):
             value, note = (named or "KiCad"), "workspace setting"
         else:
             value, note = next(text for text, v in items if v == cad), "this working copy"
-        self.work.cad.show_text("CAD library", f"{value} <span style='font-family: Inter; font-size: 13px; "
+        self.work.cad.show_text("CAD library", f"{value} <span style='font-family: Inter; font-size: 11px; "
                                                f"font-weight: 400; color: {C['secondary']};'>· {note}</span>")
 
     def show_cad_menu(self):
@@ -1340,7 +1339,10 @@ class Window(QMainWindow):
         w.changes.blockSignals(True)
         w.changes.clear()
         for row in self.rows:
-            item = add_row(w.changes, Row(row["part"], row["file"], right=badge(row["badge"], row["tip"])), row)
+            line = Row(f"{row['part']}/{row['file']}", right=badge(row["badge"], row["tip"]), margins=(10, 6, 10, 6))
+            line.title.mode = Qt.ElideMiddle        # one line per file, as GitHub Desktop: the file name stays visible
+            line.setToolTip(row["path"])
+            item = add_row(w.changes, line, row)
             if row["path"] == selected:
                 w.changes.setCurrentItem(item)
         if w.changes.currentItem() is None and self.rows:
@@ -1439,10 +1441,10 @@ class Window(QMainWindow):
             for e in self.entries:
                 title = (e.get("message") or "").strip().splitlines()[0] if e.get("message") else "(no summary)"
                 meta = " · ".join(x for x in (e.get("user"), self.when(e.get("at")), e.get("part_number")) if x)
-                circle = glyph_label("arrow-up", C["azure"], 18)
-                circle.setFixedSize(32, 32)
+                circle = glyph_label("arrow-up", C["azure"], 14)
+                circle.setFixedSize(24, 24)
                 circle.setAlignment(Qt.AlignCenter)
-                circle.setStyleSheet(circle.styleSheet() + f"background: {C['high']}; border-radius: 16px;")
+                circle.setStyleSheet(circle.styleSheet() + f"background: {C['high']}; border-radius: 12px;")
                 add_row(w.history, Row(title, meta, circle, title_role=None), e)
             w.history_note.setText("Pushes to this workspace, newest first." if self.entries else "No pushes yet.")
             if self.entries:
