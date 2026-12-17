@@ -84,14 +84,27 @@ def available():
             latest = latest_version()
         except (requests.RequestException, ValueError):
             latest = None
-        cached = {"checked_at": time.time(), "index": index_url(), "latest": latest}
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(cached), encoding="utf-8")
-        except OSError:
-            pass
+        cached = _remember(latest)
     latest = cached.get("latest")
     return latest if newer(latest) else None
+
+
+def check_now():
+    """Check for updates on request: the index now, its errors raised rather than read as
+    "up to date", the answer cached for the hourly check."""
+    latest = latest_version(timeout=10)
+    _remember(latest)
+    return latest if newer(latest) else None
+
+
+def _remember(latest):
+    cached = {"checked_at": time.time(), "index": index_url(), "latest": latest}
+    try:
+        _cache_file().parent.mkdir(parents=True, exist_ok=True)
+        _cache_file().write_text(json.dumps(cached), encoding="utf-8")
+    except OSError:
+        pass
+    return cached
 
 
 def notice():

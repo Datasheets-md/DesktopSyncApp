@@ -1,7 +1,7 @@
 # datasheets-md-gui
 
-The Datasheets.md desktop app for [datasheets.md](https://datasheets.md): a working copy of your
-workspace, laid out like GitHub Desktop (changes, history, pull and push).
+datasheets.md Desktop, the desktop app for [datasheets.md](https://datasheets.md): a working copy
+of your workspace, laid out like GitHub Desktop (changes, history, pull and push).
 
 ```bash
 pip install datasheets-md-gui

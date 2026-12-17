@@ -1,8 +1,8 @@
-"""datasheets-md: the `dsmd` CLI and the desktop app on one sync engine."""
+"""datasheets-md: the `dsmd` CLI and the dBsync GUI on one sync engine."""
 from pathlib import Path
 
 __version__ = "2.9.4"
-APP_NAME = "Datasheets.md"
+APP_NAME = "datasheets.md Desktop"
 
 
 def user_dir():

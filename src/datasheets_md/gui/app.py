@@ -815,9 +815,10 @@ class Options(QDialog):
 
         def done(latest):
             self.check_result.setText(f"{latest} is available; the banner at the top updates the app." if latest
-                                      else "You have the latest version.")
+                                      else f"You have the latest version ({__version__}).")
             self.win.show_update(latest)
-        self.win.run_background(lambda say: update.available(), done)
+        self.win.run_background(lambda say: update.check_now(), done,
+                                lambda message: self.check_result.setText(f"Could not check for updates: {message}"))
 
     def save(self):
         if self.win.repo:
@@ -877,6 +878,8 @@ class Window(QMainWindow):
         self.statusBar().hide()
         self.timer = QTimer(self, interval=1000, timeout=self.tick)
         QTimer(self, interval=60_000, timeout=self.show_pull_time).start()
+        # An app left open is told too, not only at start (the check is cached for the hour)
+        QTimer(self, interval=update.CHECK_EVERY * 1000, timeout=self.check_update).start()
         self.build_menus()
 
         self.signin.set_server(self.server)
@@ -924,6 +927,7 @@ class Window(QMainWindow):
         ws.addSeparator()
         act(ws, "Discard changes to the selected file...", self.do_restore, repo=True)
         help_ = bar.addMenu("&Help")
+        act(help_, "Check for updates...", self.do_check_update)
         act(help_, "Activity log", self.show_log, "Ctrl+Shift+A")
         act(help_, "datasheets.md website", lambda: _open(model.web_origin(self.server)))
         act(help_, f"About {APP_NAME}", lambda: QMessageBox.about(
@@ -1042,6 +1046,15 @@ class Window(QMainWindow):
     def check_update(self):
         """Once an hour at most (cached with the CLI's check); in the background, so it never holds up a button."""
         self.run_background(lambda say: update.available(), self.show_update, lambda message: None)
+
+    def do_check_update(self):
+        """Help > Check for updates: the index now, past the hourly cache; offline is said, not read as up to date."""
+        def done(latest):
+            self.show_update(latest)
+            if not latest:
+                QMessageBox.information(self, APP_NAME, f"You have the latest version ({__version__}).")
+        self.run_background(lambda say: update.check_now(), done,
+                            lambda message: QMessageBox.warning(self, APP_NAME, f"Could not check for updates: {message}"))
 
     def show_update(self, latest):
         self.latest = latest

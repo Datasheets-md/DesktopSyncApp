@@ -1,4 +1,4 @@
-# datasheets-md (`dsmd` and the Datasheets.md desktop app)
+# datasheets-md (`dsmd`, datasheets.md Desktop)
 
 A git-like working copy of your [datasheets.md](https://datasheets.md) workspace:
 the parts' unified parameters, pin tables and CAD configuration as plain text
@@ -6,7 +6,7 @@ files you can grep, edit and push back, plus the workspace's KiCad or Altium lib
 
 ```bash
 pip install datasheets-md             # the dsmd CLI
-pip install datasheets-md-gui         # CLI + the Datasheets.md desktop app (adds PySide6 to an existing install)
+pip install datasheets-md-gui         # CLI + the datasheets.md Desktop app (adds PySide6 to an existing install)
 ```
 
 Ubuntu/Debian refuse a system-wide `pip install` ("externally-managed-environment").

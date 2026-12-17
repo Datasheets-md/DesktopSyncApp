@@ -1,4 +1,4 @@
-"""The desktop app's launcher. Imports Qt only inside main: on Windows `dsmd-gui` has no
+"""The dBsync launcher. Imports Qt only inside main: on Windows `dsmd-gui` has no
 console, so anything that fails before this point would vanish without a trace."""
 import subprocess
 import sys
@@ -29,5 +29,5 @@ def main():
             print(text, file=sys.stderr)
         if sys.platform == "win32":
             import ctypes
-            ctypes.windll.user32.MessageBoxW(0, text, "Datasheets.md could not start", 0x10)
+            ctypes.windll.user32.MessageBoxW(0, text, "datasheets.md Desktop could not start", 0x10)
         return 1
