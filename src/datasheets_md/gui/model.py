@@ -55,12 +55,17 @@ def notices(report):
         lines.append("Some files have conflicts. Resolve the <<<<<<< markers, then push.")
     if "read-only-edited" in states:
         lines.append("Some edited files are read-only. Pushing skips them and the next pull replaces them.")
-    for note in report.get("upstream") or []:
-        name = note["path"].rsplit("/", 1)[-1]
-        if note.get("rows"):
-            lines.append(f"{name}: its public part changed; {note['rows']} rows wait for your decision "
-                         f"(dsmd upstream {name}).")
+    waiting = upstream(report)
+    if waiting:
+        rows = sum(n for _, n in waiting)
+        lines.append(f"{len(waiting)} part{'s' * (len(waiting) != 1)} changed publicly; {rows} "
+                     f"row{'s' * (rows != 1)} wait for your decision.")
     return lines
+
+
+def upstream(report):
+    """[(part, rows)]: the parts whose public part changed rows that wait for a decision (dsmd upstream <part>)."""
+    return [(note["path"].rsplit("/", 1)[-1], note["rows"]) for note in report.get("upstream") or [] if note.get("rows")]
 
 
 def diff_rows(text):
