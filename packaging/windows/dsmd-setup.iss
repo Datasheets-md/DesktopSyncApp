@@ -33,6 +33,13 @@ Source: "install.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "odbc\*"; DestDir: "{app}\odbc"; Flags: ignoreversion recursesubdirs
 
+[Tasks]
+Name: "desktopicon"; Description: "Create a desktop shortcut"
+
+; install.ps1 puts dsmd-gui.exe there after the files are copied; uninstall removes the shortcut
+[Icons]
+Name: "{userdesktop}\dBsync"; Filename: "{%USERPROFILE}\.datasheets-md\bin\dsmd-gui.exe"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\icon.ico"; Tasks: desktopicon
+
 [Run]
 Filename: "{%USERPROFILE}\.datasheets-md\bin\dsmd-gui.exe"; Description: "Start dBsync"; Flags: postinstall nowait skipifsilent
 

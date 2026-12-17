@@ -112,6 +112,14 @@ jobs:
           & $iscc packaging\windows\dsmd-setup.iss
           if ($LASTEXITCODE) { throw "ISCC failed" }
 
+      - name: The setup installs silently, with the desktop shortcut and the driver
+        shell: powershell
+        run: |
+          Start-Process packaging\windows\Output\dsmd-setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /TASKS=desktopicon' -Wait
+          if (-not (Test-Path "$HOME\.datasheets-md\bin\dsmd-gui.exe")) { throw "no dsmd-gui.exe" }
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Desktop'))\dBsync.lnk")) { throw "no desktop shortcut" }
+          if (-not (Get-ItemProperty 'HKLM:\SOFTWARE\ODBC\ODBCINST.INI\SQLite3 ODBC Driver' -ErrorAction SilentlyContinue)) { throw "no ODBC driver" }
+
       - uses: actions/upload-artifact@v4
         with:
           name: dsmd-setup
