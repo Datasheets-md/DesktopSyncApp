@@ -9,7 +9,7 @@ pip install datasheets-md             # the dsmd CLI
 pip install datasheets-md-gui         # CLI + the dBsync desktop app (adds PySide6 to an existing install)
 ```
 
-On Windows, without Python: download `dsmd-setup.exe`, or in PowerShell
+On Windows, without Python: download `dsmd-setup-<version>.exe`, or in PowerShell
 
 ```powershell
 irm https://raw.githubusercontent.com/Datasheets-md/DesktopSyncApp/main/packaging/windows/install.ps1 | iex

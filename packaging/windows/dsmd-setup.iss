@@ -3,7 +3,9 @@
 ; install.ps1 changes, not per dsmd release. Built by .github/workflows/installer.yml,
 ; which first builds the SQLite ODBC driver into odbc\ (build-odbc.ps1).
 
-#define InstallerVersion "1.1.0"
+; The installer's own version, separate from dsmd's (it installs whatever PyPI has).
+; Bump it for every installer change; it names the .exe and the CI artifact.
+#define InstallerVersion "0.0.2"
 
 [Setup]
 AppId={{6B0E2C1D-5F4A-4E8B-9C3D-2A7F1E9B4D60}
@@ -25,7 +27,7 @@ PrivilegesRequired=lowest
 ; cannot traverse the Python junction it just made ("untrusted mount point", os error 448)
 RedirectionGuard=no
 OutputDir=Output
-OutputBaseFilename=dsmd-setup
+OutputBaseFilename=dsmd-setup-{#InstallerVersion}
 SetupIconFile=..\..\icon.ico
 UninstallDisplayIcon={app}\icon.ico
 UninstallDisplayName=dBsync (datasheets.md)

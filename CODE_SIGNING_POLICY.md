@@ -5,7 +5,7 @@ certificate by [SignPath Foundation](https://signpath.org/).
 
 ## What is signed
 
-`dsmd-setup.exe`, the Windows installer, built from this repository by
+`dsmd-setup-<version>.exe`, the Windows installer, built from this repository by
 `.github/workflows/installer.yml` on GitHub-hosted runners. Only artifacts built
 from this repository's source are signed; nothing built elsewhere or by hand.
 

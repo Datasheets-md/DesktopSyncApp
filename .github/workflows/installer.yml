@@ -105,9 +105,13 @@ jobs:
           path: packaging/windows/odbc
           merge-multiple: true
 
-      - name: Build dsmd-setup.exe
+      - name: Build dsmd-setup-<version>.exe
+        id: setup
         shell: powershell
         run: |
+          $version = [regex]::Match((Get-Content -Raw packaging\windows\dsmd-setup.iss), '#define InstallerVersion "([^"]+)"').Groups[1].Value
+          if (-not $version) { throw "no InstallerVersion in dsmd-setup.iss" }
+          "version=$version" >> $env:GITHUB_OUTPUT
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { throw "choco failed" } }
           & $iscc packaging\windows\dsmd-setup.iss
@@ -116,12 +120,12 @@ jobs:
       - name: The setup installs silently, with the desktop shortcut and the driver
         shell: powershell
         run: |
-          Start-Process packaging\windows\Output\dsmd-setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /TASKS=desktopicon' -Wait
+          Start-Process packaging\windows\Output\dsmd-setup-${{ steps.setup.outputs.version }}.exe '/VERYSILENT /SUPPRESSMSGBOXES /TASKS=desktopicon' -Wait
           if (-not (Test-Path "$HOME\.datasheets-md\bin\dsmd-gui.exe")) { throw "no dsmd-gui.exe" }
           if (-not (Test-Path "$([Environment]::GetFolderPath('Desktop'))\dBsync.lnk")) { throw "no desktop shortcut" }
           if (-not (Get-ItemProperty 'HKLM:\SOFTWARE\ODBC\ODBCINST.INI\SQLite3 ODBC Driver' -ErrorAction SilentlyContinue)) { throw "no ODBC driver" }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: dsmd-setup
-          path: packaging/windows/Output/dsmd-setup.exe
+          name: dsmd-setup-${{ steps.setup.outputs.version }}
+          path: packaging/windows/Output/dsmd-setup-${{ steps.setup.outputs.version }}.exe
