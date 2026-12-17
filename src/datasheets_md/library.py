@@ -27,6 +27,9 @@ LIB = "datasheets"
 SQLITE = f"{LIB}.sqlite"
 DBL = f"{LIB}.kicad_dbl"
 ALTIUM_FILES = (f"{LIB}.SchLib", f"{LIB}.PcbLib")
+DBLIB = f"{LIB}.DbLib"
+# Altium's own link columns, filled when the Altium library is built (KiCad keeps Symbols/Footprints).
+ALTIUM_COLUMNS = ["Library Ref", "Library Path", "Footprint Ref", "Footprint Path"]
 CAD_FORMATS = ("kicad", "altium")       # what build() can make, in build order
 DOWNLOADS = 8
 KEY_COLUMN = "IPN"
@@ -152,6 +155,10 @@ def _row(comp, columns, delivered):
            "Footprints": refs.get("footprint") or comp["kicad_footprint"],
            "Manufacturer": comp["manufacturer"], "MPN": comp["part_number"], "Package": comp["package"],
            "Category": comp["category"]}
+    if refs.get("altium_symbol"):
+        row.update({"Library Ref": refs["altium_symbol"], "Library Path": ALTIUM_FILES[0]})
+    if refs.get("altium_footprint"):
+        row.update({"Footprint Ref": refs["altium_footprint"], "Footprint Path": ALTIUM_FILES[1]})
     for p in comp["parameters"]:
         column = sanitize_column(p["key"])
         if column in columns and column not in row:
@@ -159,14 +166,15 @@ def _row(comp, columns, delivered):
     return row
 
 
-def write_sqlite(path, components, columns, delivered):
-    """Rewrite the database: one table per category keyed by IPN. Returns the table names."""
+def write_sqlite(path, components, columns, delivered, altium=False):
+    """Rewrite the database: one table per category keyed by IPN, with Altium's link columns
+    when `altium`. Returns the table names."""
     tables = {}
     for comp in components:
         if comp["part_number"]:
             name = sanitize_table(comp["category"] or "") or "Uncategorized"
             tables.setdefault(name, []).append(_row(comp, set(columns), delivered))
-    all_columns = _dedup(STANDARD_COLUMNS + columns)
+    all_columns = _dedup(STANDARD_COLUMNS + (ALTIUM_COLUMNS if altium else []) + columns)
     for suffix in ("", "-wal", "-shm"):
         try:
             os.remove(path + suffix)
@@ -227,6 +235,39 @@ def dbl_document(tables, columns):
             "source": {"type": "odbc", "dsn": "", "username": "", "password": "", "timeout_seconds": 2,
                        "connection_string": _odbc_connection()},
             "globally_unique_keys": True, "libraries": libraries}
+
+
+# ----- Altium database library -----------------------------------------------------------
+
+def dblib_document(tables, columns, sqlite_path):
+    """datasheets.DbLib: Altium's INI-style database library over the SQLite file, through
+    the SQLite3 ODBC driver. Each table is looked up by IPN; the Library/Footprint Ref and
+    Path columns name the component in datasheets.SchLib and its footprint in datasheets.PcbLib."""
+    lines = ["[OutputDatabaseLinkFile]", "Version=1.1", "[DatabaseLinks]",
+             "ConnectionString=Provider=MSDASQL.1;Persist Security Info=False;"
+             f'Extended Properties="DRIVER=SQLite3 ODBC Driver;Database={sqlite_path};"',
+             "AddMode=3", "RemoveMode=1", "UpdateMode=2", "ViewMode=0", "LeftQuote=[", "RightQuote=]",
+             "QuoteTableNames=1", "UseTableSchemaName=0", "DefaultColumnType=VARCHAR(255)",
+             "LibraryDatabaseType=", "LibraryDatabasePath=", "DatabasePathRelative=0", "TopPanelCollapsed=0",
+             "LibrarySearchPath=", "OrcadMultiValueDelimiter=,", "SearchSubDirectories=0", "SchemaName=",
+             f"LastFocusedTable={tables[0] if tables else ''}"]
+    for n, table in enumerate(tables, 1):
+        lines += [f"[Table{n}]", "SchemaName=", f"TableName={table}", "Enabled=True", "UserWhere=0",
+                  f"UserWhereText=[{KEY_COLUMN}] = '{{{KEY_COLUMN}}}'"]
+    # (column, Altium parameter, visible on add); [..] names are Altium's own component fields
+    maps = [(KEY_COLUMN, KEY_COLUMN, False), ("Value", "Comment", True), ("Description", "[Description]", False),
+            *[(c, f"[{c}]", False) for c in ALTIUM_COLUMNS],
+            *[(c, c, on_add) for c, on_add, _, _ in _COMMON_FIELDS if c != "Value"],
+            *[(c, c.replace("_", " "), False) for c in columns]]
+    n = 0
+    for table in tables:
+        for column, parameter, on_add in maps:
+            n += 1
+            lines += [f"[FieldMap{n}]",
+                      f"Options=FieldName={table}.{column}|TableNameOnly={table}|FieldNameOnly={column}"
+                      f"|FieldType={0 if column == KEY_COLUMN else 1}|ParameterName={parameter}"
+                      f"|VisibleOnAdd={on_add}|AddMode=0|RemoveMode=0|UpdateMode=0"]
+    return "\r\n".join(lines) + "\r\n"
 
 
 # ----- symbols and footprints -------------------------------------------------------------
@@ -354,16 +395,23 @@ def _altium_files(client, parts, cache_dir, say):
     return out
 
 
-def build_altium(client, out_dir, cache_dir, say=print):
-    """datasheets.SchLib + datasheets.PcbLib. Returns ({relpath: sha256}, symbols, footprints)."""
-    parts = fetch_cad(client, say, ecad="altium")
-    files = _altium_files(client, parts, cache_dir, say)
-    for name in ALTIUM_FILES:
+def _remove_altium(out_dir):
+    for name in (*ALTIUM_FILES, DBLIB):
         if os.path.exists(os.path.join(out_dir, name)):
             os.remove(os.path.join(out_dir, name))
+
+
+def build_altium(client, out_dir, cache_dir, say=print):
+    """datasheets.SchLib + datasheets.PcbLib. Returns ({relpath: sha256}, symbols, footprints,
+    {part_number: {altium_symbol, altium_footprint}})."""
+    parts = fetch_cad(client, say, ecad="altium")
+    files = _altium_files(client, parts, cache_dir, say)
+    _remove_altium(out_dir)
     if not any(sch or pcb for sch, pcb in files):
-        return {}, 0, 0
-    schlib, pcblib, notes = altium.merge(files)
+        return {}, 0, 0, {}
+    schlib, pcblib, notes, links = altium.merge(files)
+    delivered = {part["part_number"]: {"altium_symbol": symbol, "altium_footprint": footprint}
+                 for part, (symbol, footprint) in zip(parts, links) if part.get("part_number")}
     for note in notes:
         say(f"  library/ {note}")
     hashes = {}
@@ -372,7 +420,8 @@ def build_altium(client, out_dir, cache_dir, say=print):
             with open(os.path.join(out_dir, name), "wb") as fh:
                 fh.write(data)
             hashes[name] = hashlib.sha256(data).hexdigest()
-    return hashes, sum(1 for sch, _ in files if sch), len(altium.footprint_names(pcblib)) if pcblib else 0
+    return (hashes, sum(1 for sch, _ in files if sch), len(altium.footprint_names(pcblib)) if pcblib else 0,
+            delivered)
 
 
 def _write(path, text):
@@ -399,9 +448,7 @@ def build(client, out_dir, *, formats=("kicad",), sqlite=True, cache_dir=None, s
     if not kicad:
         _remove_kicad(out_dir)
     if not altium:
-        for name in ALTIUM_FILES:
-            if os.path.exists(os.path.join(out_dir, name)):
-                os.remove(os.path.join(out_dir, name))
+        _remove_altium(out_dir)
     if not (kicad or altium or sqlite):
         return {"files": {}, "components": 0, "tables": 0, "symbols": 0, "footprints": 0}
     os.makedirs(out_dir, exist_ok=True)
@@ -410,8 +457,19 @@ def build(client, out_dir, *, formats=("kicad",), sqlite=True, cache_dir=None, s
     parts = fetch_cad(client, say) if kicad else []
     delivered = ref_map(parts) if kicad else {}
     columns = param_columns(components)
-    tables = write_sqlite(os.path.join(out_dir, SQLITE), components, columns, delivered)
     hashes, symbols, footprints = {}, 0, 0
+    if altium:
+        written, altium_symbols, altium_footprints, links = build_altium(
+            client, out_dir, os.path.join(cache_dir, "altium"), say)
+        hashes.update(written)
+        for part_number, entry in links.items():
+            delivered.setdefault(part_number, {}).update(entry)
+        say(f"library/ Altium: {altium_symbols} symbols in {ALTIUM_FILES[0]}, "
+            f"{altium_footprints} footprints in {ALTIUM_FILES[1]}")
+    tables = write_sqlite(os.path.join(out_dir, SQLITE), components, columns, delivered, altium=altium)
+    if altium and hashes and sqlite:
+        hashes[DBLIB] = _write(os.path.join(out_dir, DBLIB),
+                               dblib_document(tables, columns, os.path.abspath(os.path.join(out_dir, SQLITE))))
     if kicad:
         hashes[DBL] = _write(os.path.join(out_dir, DBL), json.dumps(dbl_document(tables, columns), indent=4))
         if parts:
@@ -437,11 +495,6 @@ def build(client, out_dir, *, formats=("kicad",), sqlite=True, cache_dir=None, s
         for name, text in _lib_tables().items():
             hashes[name] = _write(os.path.join(out_dir, name), text)
     if altium:
-        written, altium_symbols, altium_footprints = build_altium(
-            client, out_dir, os.path.join(cache_dir, "altium"), say)
-        hashes.update(written)
-        say(f"library/ Altium: {altium_symbols} symbols in {ALTIUM_FILES[0]}, "
-            f"{altium_footprints} footprints in {ALTIUM_FILES[1]}")
         symbols, footprints = symbols or altium_symbols, footprints or altium_footprints
     say(f"library/: {len(components)} parts in {len(tables)} tables, {symbols} symbols, {footprints} footprints")
     return {"files": hashes, "components": len(components), "tables": len(tables),
