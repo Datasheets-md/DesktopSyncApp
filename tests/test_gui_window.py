@@ -77,3 +77,20 @@ def test_the_window_opens_centred_and_comes_back_where_it_was_left(window):
     again = gui.Window()
     assert (again.width(), again.height()) == size
     again.close()
+
+
+def test_the_windows_title_bar_tells_menus_buttons_and_caption_apart(window):
+    from PySide6.QtWidgets import QMenuBar
+    menus = QMenuBar()
+    menus.addMenu("&File")
+    bar = gui.TitleBar(window, menus)
+    bar.resize(1000, 34)
+    bar.show()
+    wait_for(lambda: bar.isVisible())
+    assert bar.zone(bar.maximise.geometry().center()) == "max"
+    assert bar.zone(bar.close_button.geometry().center()) == "control"
+    first = menus.actionGeometry(menus.actions()[0]).center()
+    assert bar.zone(menus.mapTo(bar, first)) == "control"
+    assert bar.zone(bar.rect().center()) == "caption"
+    bar.show_state(True)
+    assert bar.maximise.text() == gui.TitleBar.GLYPHS["restore"]

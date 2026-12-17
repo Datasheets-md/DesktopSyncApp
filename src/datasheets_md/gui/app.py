@@ -12,11 +12,24 @@ from datetime import datetime
 from pathlib import Path
 
 import platformdirs
-from PySide6.QtCore import QByteArray, QLoggingCategory, QPoint, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import (
+    QByteArray,
+    QEvent,
+    QLoggingCategory,
+    QPoint,
+    QRectF,
+    QSize,
+    Qt,
+    QThread,
+    QTimer,
+    QUrl,
+    Signal,
+)
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
     QColor,
+    QCursor,
     QDesktopServices,
     QFont,
     QGuiApplication,
@@ -45,6 +58,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMenu,
+    QMenuBar,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
@@ -833,6 +847,62 @@ class Options(QDialog):
             self.win.set_server(server)
 
 
+CAPTION_GLYPHS = {"min": "\ue921", "max": "\ue922", "restore": "\ue923", "close": "\ue8bb"}  # Segoe MDL2 Assets
+
+
+class TitleBar(QFrame):
+    """Windows: the logo, the menus and the window buttons in one strip, where the title bar was (winframe.py)."""
+    GLYPHS = CAPTION_GLYPHS
+
+    def __init__(self, win, menus):
+        super().__init__()
+        self.setObjectName("TitleBar")
+        self.setFixedHeight(34)
+        self.menus = menus
+        logo = QLabel()
+        logo.setPixmap(QPixmap(str(theme.ASSETS / "logo.png")).scaled(16, 16, Qt.KeepAspectRatio,
+                                                                       Qt.SmoothTransformation))
+        self.minimise = self.caption_button("min", win.showMinimized, "Minimise")
+        self.maximise = self.caption_button("max", win.toggle_maximised, "Maximise")
+        self.close_button = self.caption_button("close", win.close, "Close")
+        self.close_button.setObjectName("Close")
+        row = box("h", 12, logo, 6, menus, spacing=0, parent=self)
+        row.setAlignment(menus, Qt.AlignVCenter)
+        row.addStretch(1)
+        for b in (self.minimise, self.maximise, self.close_button):
+            row.addWidget(b)
+
+    def caption_button(self, glyph_name, slot, tip):
+        b = QPushButton(self.GLYPHS[glyph_name])
+        b.setProperty("kind", "caption")
+        b.setFixedSize(46, 34)
+        b.setToolTip(tip)
+        b.setFocusPolicy(Qt.NoFocus)
+        b.clicked.connect(slot)
+        return b
+
+    def zone(self, point):
+        """What is under a point of the bar: "max", "control" (a menu or another button) or "caption"."""
+        child = self.childAt(point)
+        if child is self.maximise:
+            return "max"
+        if child in (self.minimise, self.close_button):
+            return "control"
+        if child is self.menus and self.menus.actionAt(self.menus.mapFrom(self, point)) is not None:
+            return "control"
+        return "caption"
+
+    def show_state(self, maximised):
+        self.maximise.setText(self.GLYPHS["restore" if maximised else "max"])
+        self.maximise.setToolTip("Restore" if maximised else "Maximise")
+
+    def hover_max(self, hot):
+        if self.maximise.property("hot") != hot:
+            self.maximise.setProperty("hot", hot)
+            self.maximise.style().unpolish(self.maximise)
+            self.maximise.style().polish(self.maximise)
+
+
 class LogDialog(QDialog):
     def __init__(self, parent):
         super().__init__(parent)
@@ -850,6 +920,7 @@ class LogDialog(QDialog):
 # ----- the window ------------------------------------------------------------------------------
 
 class Window(QMainWindow):
+    title = None                            # the Windows title bar; Qt sends events before __init__ sets it
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP_NAME)
@@ -884,7 +955,16 @@ class Window(QMainWindow):
         QTimer(self, interval=60_000, timeout=self.show_pull_time).start()
         # An app left open is told too, not only at start (the check is cached for the hour)
         QTimer(self, interval=update.CHECK_EVERY * 1000, timeout=self.check_update).start()
-        self.build_menus()
+        self.title = None
+        bar = self.build_menus()
+        if sys.platform == "win32":         # one strip for the logo, the menus and the window buttons
+            from . import winframe
+            self.winframe = winframe
+            self.setWindowFlags(self.windowFlags() | Qt.FramelessWindowHint)
+            self.title = TitleBar(self, bar)
+            self.setMenuWidget(self.title)
+        else:
+            self.setMenuBar(bar)
 
         self.signin.set_server(self.server)
         folder = prefs.get("folder")
@@ -907,13 +987,14 @@ class Window(QMainWindow):
             action.triggered.connect(slot)
             if keys:
                 action.setShortcut(QKeySequence(keys))
+                self.addAction(action)      # the shortcut works wherever the menus live
             menu.addAction(action)
             if repo:
                 self.repo_actions.append(action)
             return action
 
         self.repo_actions = []
-        bar = self.menuBar()
+        bar = QMenuBar()
         file = bar.addMenu("&File")
         act(file, "Options...", self.show_options, "Ctrl+,")
         self.sign_out_action = act(file, "Sign out", self.do_sign_out)
@@ -937,6 +1018,7 @@ class Window(QMainWindow):
         act(help_, f"About {APP_NAME}", lambda: QMessageBox.about(
             self, APP_NAME, f"<b>{APP_NAME}</b> {__version__}<br>The desktop app of dsmd: a working copy of "
                             "your datasheets.md workspace.<br><br>The same engine as the <code>dsmd</code> command."))
+        return bar
 
     # ----- jobs ------------------------------------------------------------------------------------
 
@@ -1051,14 +1133,36 @@ class Window(QMainWindow):
 
     def showEvent(self, event):
         super().showEvent(event)
-        if sys.platform == "win32":         # a dark title bar to match (Windows 10 20H1+)
+        if self.title and not getattr(self, "framed", False):
+            self.framed = True
             try:
-                import ctypes
-                dark = ctypes.c_int(1)
-                ctypes.windll.dwmapi.DwmSetWindowAttribute(int(self.winId()), 20, ctypes.byref(dark),
-                                                           ctypes.sizeof(dark))
-            except (AttributeError, OSError):
-                pass
+                self.winframe.install(int(self.winId()))
+            except (AttributeError, OSError) as exc:    # an old Windows: still usable, only plainer
+                self.say(f"Window frame: {exc}")
+
+    # ----- the Windows title bar (winframe.py) -----------------------------------------------------
+
+    def nativeEvent(self, kind, message):
+        if self.title is not None and kind == b"windows_generic_MSG":
+            return self.winframe.handle(self, message)
+        return super().nativeEvent(kind, message)
+
+    def zone(self):
+        """The cursor in window coordinates, and what the title bar has there (None below it)."""
+        point = self.mapFromGlobal(QCursor.pos())
+        inside = 0 <= point.y() < self.title.height()
+        return point.x(), point.y(), self.title.zone(self.title.mapFrom(self, point)) if inside else None
+
+    def toggle_maximised(self):
+        self.showNormal() if self.isMaximized() else self.showMaximized()
+
+    def hover_max(self, hot):
+        self.title.hover_max(hot)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if self.title is not None and event.type() == QEvent.WindowStateChange:
+            self.title.show_state(self.isMaximized())
 
     # ----- updates ---------------------------------------------------------------------------------
 
