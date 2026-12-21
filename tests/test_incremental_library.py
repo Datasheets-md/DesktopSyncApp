@@ -1,8 +1,9 @@
 """Redmine #1240: a pull re-reads only the CAD of the parts that moved, and a pull with
-nothing new builds nothing and says so."""
+nothing new builds nothing and says so. #1329: the SQLite comes from the pulled part files."""
 import json
+import sqlite3
 
-from conftest import PART
+from conftest import PART, jsonl, row
 
 from datasheets_md import library, sync
 
@@ -87,3 +88,27 @@ def test_a_failed_build_keeps_the_parts_for_the_next_pull(tmp_path, server, monk
     sync.pull(repo, server)
     assert built == [{"epoch": "e1", "changed": [PART], "gone": []}]
     json.dumps(repo.state)              # the state stays JSON
+
+
+def test_the_sqlite_is_built_from_the_pulled_part_files(tmp_path, server):
+    # The fake server has no parts list: a build that asked for one would fail.
+    server.incremental = True
+    files = server.parts[PART]["files"]
+    files["part.yaml"] = "uuid: x\npart_number: SN74HC00N\nmanufacturer: TI\ncategory: Logic\ndescription: Quad NAND\n"
+    files["parameters.jsonl"] = jsonl(row("a1", "VOH", "1.9"), row("p1", "Package / Case", "DIP-14", section="package"),
+                                      row("cad:pin_map", "Pin map", None, section="cad_review"))
+    repo = sync.Repo.find(sync.clone(server, "7", tmp_path / "wc")["root"])
+
+    def logic():
+        conn = sqlite3.connect(repo.working("library") / library.SQLITE)
+        conn.row_factory = sqlite3.Row
+        return [dict(r) for r in conn.execute("SELECT * FROM Logic")]
+    [part] = logic()
+    assert (part["IPN"], part["Description"], part["Manufacturer"], part["Package"], part["VOH"]) == \
+        ("SN74HC00N", "Quad NAND", "TI", "DIP-14", "1.9")
+    assert "Pin map" not in part                               # the CAD review is not a parameter
+
+    files["parameters.jsonl"] = jsonl(row("a1", "VOH", "2.1"))
+    server.touch(PART)
+    assert sync.pull(repo, server)["library_built"]
+    assert logic()[0]["VOH"] == "2.1"

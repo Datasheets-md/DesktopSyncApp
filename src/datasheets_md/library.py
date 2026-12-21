@@ -20,6 +20,8 @@ import sqlite3
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
+import yaml
+
 from . import altium
 from .http import ApiError
 
@@ -36,7 +38,8 @@ KEY_COLUMN = "IPN"
 CAD_PAGE = 100
 STANDARD_COLUMNS = ["IPN", "Value", "Description", "Symbols", "Footprints", "Manufacturer", "MPN", "Package",
                     "Category", "Datasheet", "ComponentUrl", "Stock", "Price_USD", "DigiKey_PN"]
-_NON_PARAM_SECTIONS = {"header"}
+# parameters.jsonl sections that are not parameters: the CAD review and the package block
+_NON_PARAM_SECTIONS = {"cad_review", "package_dimensions", "package_drawing", "land_pattern"}
 _PACKAGE_KEYS = {"package", "package/case", "case", "package / case"}
 _DESCRIPTION_KEYS = {"description"}
 _SAFE = re.compile(r"[^A-Za-z0-9_.+-]")
@@ -50,18 +53,6 @@ def _row_value(row):
         return ""
     unit = row.get("unit")
     return f"{value} {unit}".strip() if unit else str(value)
-
-
-def _flatten(param_data):
-    """[{key, value}] from a unified tree; skips meta sections, header and overflow rows."""
-    out = []
-    for section, rows in (param_data or {}).items():
-        if section.startswith(("$", "_")) or section in _NON_PARAM_SECTIONS or not isinstance(rows, list):
-            continue
-        for row in rows:
-            if isinstance(row, dict) and row.get("_status") != "overflow" and row.get("name"):
-                out.append({"key": row["name"], "value": _row_value(row)})
-    return out
 
 
 def _pick(params, keys):
@@ -91,29 +82,29 @@ def _cad_pages(client, say, ecad, extra):
         page += 1
 
 
-def fetch_components(client, say=print):
-    """Every workspace part shaped for the SQLite builder; one call per 100 parts."""
-    components, page = [], 1
-    while True:
-        payload = client.get("/workspace/components/", params={"limit": 100, "page": page, "include": "param_data"})
-        for item in payload.get("components") or []:
-            meta = (item.get("metadata") or [{}])[0] or {}
-            params = _flatten(item.get("param_data"))
-            promoted = _PACKAGE_KEYS | _DESCRIPTION_KEYS
-            components.append({
-                "part_number": item.get("part_number") or meta.get("part_number") or "",
-                "description": item.get("description") or meta.get("description") or _pick(params, _DESCRIPTION_KEYS),
-                "kicad_symbol": item.get("kicad_symbol") or meta.get("kicad_symbol") or "",
-                "kicad_footprint": item.get("kicad_footprint") or meta.get("kicad_footprint") or "",
-                "manufacturer": meta.get("manufacturer") or "",
-                "package": _pick(params, _PACKAGE_KEYS) or meta.get("package") or "",
-                "category": meta.get("category") or "",
-                "parameters": [p for p in params if p["key"].strip().lower() not in promoted],
-            })
-        say(f"  library/ parts {len(components)}")
-        if not payload.get("has_next"):
-            return components
-        page += 1
+def read_component(part_yaml, parameters):
+    """A part shaped for the SQLite builder, from its pulled part.yaml and parameters.jsonl
+    (the server's version: the part's revision says when they changed, so nothing is fetched)."""
+    meta = yaml.safe_load(part_yaml or "") or {}
+    rows = []
+    for line in (parameters or "").splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    params = [{"key": r["name"], "value": _row_value(r)} for r in rows
+              if r.get("section") not in _NON_PARAM_SECTIONS and r.get("name")]
+    promoted = _PACKAGE_KEYS | _DESCRIPTION_KEYS
+    return {
+        "part_number": str(meta.get("part_number") or ""),
+        "description": meta.get("description") or _pick(params, _DESCRIPTION_KEYS),
+        "manufacturer": meta.get("manufacturer") or "",
+        "package": _pick(params, _PACKAGE_KEYS),
+        "category": meta.get("category") or "",
+        "parameters": [p for p in params if p["key"].strip().lower() not in promoted],
+    }
 
 
 def cad_entries(client, cache_dir, ecad, delta=None, say=print):
@@ -203,8 +194,7 @@ def param_columns(components):
 def _row(comp, columns, delivered):
     refs = delivered.get(comp["part_number"]) or {}
     row = {"IPN": comp["part_number"], "Value": comp["part_number"], "Description": comp["description"],
-           "Symbols": refs.get("symbol") or comp["kicad_symbol"],
-           "Footprints": refs.get("footprint") or comp["kicad_footprint"],
+           "Symbols": refs.get("symbol") or "", "Footprints": refs.get("footprint") or "",
            "Manufacturer": comp["manufacturer"], "MPN": comp["part_number"], "Package": comp["package"],
            "Category": comp["category"]}
     if refs.get("altium_symbol"):
@@ -493,9 +483,10 @@ def _remove_kicad(out_dir):
     shutil.rmtree(os.path.join(out_dir, f"{LIB}.pretty"), ignore_errors=True)
 
 
-def build(client, out_dir, *, formats=("kicad",), sqlite=True, cache_dir=None, delta=None, say=print):
+def build(client, out_dir, *, components=(), formats=("kicad",), sqlite=True, cache_dir=None, delta=None,
+          say=print):
     """Regenerate out_dir with the CAD `formats` (of CAD_FORMATS) and, with `sqlite`, the
-    parameter database; a format not asked for is removed. `delta` (cad_entries) re-reads
+    parameter database of `components` (read_component); a format not asked for is removed. `delta` (cad_entries) re-reads
     only the changed parts' CAD. Returns {"files": {relpath: sha256}, "components", "tables",
     "symbols", "footprints"} -- the hashes of the outputs, so `status` can tell when one was
     edited by hand."""
@@ -512,7 +503,7 @@ def build(client, out_dir, *, formats=("kicad",), sqlite=True, cache_dir=None, d
         return {"files": {}, "components": 0, "tables": 0, "symbols": 0, "footprints": 0}
     os.makedirs(out_dir, exist_ok=True)
     say("Building library/...")
-    components = fetch_components(client, say)
+    components = list(components)
     parts = cad_entries(client, cache_dir, "kicad", delta, say) if kicad else []
     delivered = ref_map(parts) if kicad else {}
     columns = param_columns(components)
