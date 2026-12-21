@@ -600,7 +600,12 @@ def build_library(repo, client, say=_quiet):
     repo.state["library_pending"] = True
     repo.save()
     dirty = repo.state.get("library_dirty") or {"changed": [], "gone": []}
-    result = library.build(client, str(repo.working(LIBRARY_DIR)), formats=formats, sqlite=cfg["sqlite"],
+    # the SQLite rows come from the pulled part files (the base copy, the server's version)
+    components = [library.read_component(repo.read(repo.base(f"{entry['path']}/part.yaml")),
+                                         repo.read(repo.base(f"{entry['path']}/parameters.jsonl")))
+                  for entry in repo.parts().values()]
+    result = library.build(client, str(repo.working(LIBRARY_DIR)), components=components,
+                           formats=formats, sqlite=cfg["sqlite"],
                            cache_dir=str(repo.dot / "cache"), say=say,
                            delta={"epoch": repo.state.get("cad_epoch"), **dirty})
     repo.state["library"] = result["files"]

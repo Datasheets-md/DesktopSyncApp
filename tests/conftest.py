@@ -133,8 +133,6 @@ class FakeServer:
         if path == "/workspace/mappings/system-categories/":
             return {"categories": [{"id": "c1", "name": "ICs", "parent_id": None, "parts": 1},
                                    {"id": "c2", "name": "Logic", "parent_id": "c1", "parts": 0}]}
-        if path == "/workspace/components/":
-            return {"components": [], "has_next": False}
         if path == "/workspace/components/cad-export/":
             return {"parts": []}
         if path.startswith("/workspace/components/") and path.endswith("/revisions/"):

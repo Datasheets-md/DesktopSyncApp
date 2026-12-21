@@ -139,11 +139,11 @@ def test_build_writes_the_library_and_downloads_only_what_changed(tmp_path):
 
 def test_the_database_names_each_parts_symbol_and_footprint_and_altium_gets_a_dblib(tmp_path):
     server = AltiumServer((*CAPS, DIODE))
-    server.components = [{"part_number": pn, "metadata": [{"category": "Capacitors" if pn in CAPS else "Diodes"}]}
-                         for pn in (*CAPS, DIODE)]
+    components = [library.read_component(f"part_number: {pn}\ncategory: {'Capacitors' if pn in CAPS else 'Diodes'}\n",
+                                         "") for pn in (*CAPS, DIODE)]
     out = tmp_path / "library"
-    result = library.build(server, str(out), formats=("altium",), sqlite=True, cache_dir=str(tmp_path / "c"),
-                           say=print)
+    result = library.build(server, str(out), components=components, formats=("altium",), sqlite=True,
+                           cache_dir=str(tmp_path / "c"), say=print)
     assert library.DBLIB in result["files"]
     conn = sqlite3.connect(out / library.SQLITE)
     rows = conn.execute('SELECT IPN, "Library Ref", "Library Path", "Footprint Ref", "Footprint Path" '
