@@ -4,6 +4,7 @@ import sqlite3
 import pytest
 
 from datasheets_md import library, sync
+from datasheets_md.http import ApiError
 
 
 @pytest.mark.parametrize("old, cad", [
@@ -68,7 +69,7 @@ def test_switching_format_removes_the_other_ones_files(repo, tmp_path):
     out = repo.working("library")
     assert (out / library.DBL).exists()
     (out / "datasheets.SchLib").write_bytes(b"x")
-    library.build(type("C", (), {"get": lambda *a, **k: {"components": [], "has_next": False}})(), str(out),
+    library.build(type("C", (), {"get": lambda *a, **k: {"parts": [], "has_next": False}})(), str(out),
                   formats=(), sqlite=True, say=lambda _: None)
     assert not (out / library.DBL).exists() and not (out / "datasheets.SchLib").exists()
     assert (out / library.SQLITE).exists()
@@ -89,6 +90,8 @@ class KicadServer:
     def get(self, path, params=None, raw=False, **_):
         if path == "/workspace/components/":
             return {"components": [], "has_next": False}
+        if path == "/workspace/cad-library/":
+            raise ApiError("not found", 404)
         if path == "/workspace/components/cad-export/":
             return {"parts": self.parts, "has_next": False}
         self.downloads.append(path)
@@ -123,3 +126,46 @@ def test_each_category_table_carries_only_the_parameters_its_parts_fill(tmp_path
     assert "FieldNameOnly=Capacitance|" in dblib and "FieldName=Capacitors.Forward_Voltage|" not in dblib
     dbl = library.dbl_document(tables)
     assert [f["column"] for f in dbl["libraries"][1]["fields"]][-1] == "Forward_Voltage"
+
+
+class MappedServer:
+    """workspace/cad-library/ under a CAD mapping: KiCad's and Altium's are `kicad` and `altium`."""
+    server = "https://api.test"
+
+    def __init__(self, altium_mapping=1):
+        self.mappings = {"kicad": 1, "altium": altium_mapping}
+
+    def get(self, path, params=None, **_):
+        if path == "/workspace/cad-library/":
+            ecad = params["ecad"]
+            mapping = {"id": self.mappings[ecad], "name": f"m{self.mappings[ecad]}",
+                       "tables": {"Resistors": ["Tolerance", "Price", "Stock"]}}
+            table = "Resistors" if ecad == "kicad" or self.mappings["altium"] == 1 else "Passives"
+            return {"mapping": mapping, "tables": mapping.pop("tables"), "has_next": False,
+                    "parts": [{"part_number": "RC0603", "description": "10k 1%", "manufacturer": "Yageo",
+                               "package": "0603", "table": table, "value": "10k",
+                               "values": {"Stock": "900", "Price": "0.02", "Tolerance": "1%"}}]}
+        if path == "/workspace/components/cad-export/":
+            return {"parts": [], "has_next": False}
+        raise ApiError("unexpected", 404)
+
+
+def test_the_rows_come_from_the_server_under_the_cad_mapping(tmp_path):
+    out = tmp_path / "library"
+    result = library.build(MappedServer(), str(out), say=lambda _: None)
+    assert result["tables"] == 1
+    conn = sqlite3.connect(out / library.SQLITE)
+    columns = [row[1] for row in conn.execute('PRAGMA table_info("Resistors")')]
+    assert columns[-3:] == ["Tolerance", "Price", "Stock"]  # the mapping's order
+    assert "Price_USD" not in columns
+    value, stock = conn.execute('SELECT "Value", "Stock" FROM "Resistors"').fetchone()
+    assert (value, stock) == ("10k", "900")
+
+
+def test_altium_gets_its_own_database_only_under_another_mapping(tmp_path):
+    out = tmp_path / "library"
+    library.build(MappedServer(), str(out), formats=("kicad", "altium"), say=lambda _: None)
+    assert not (out / library.ALTIUM_SQLITE).exists()
+    library.build(MappedServer(altium_mapping=2), str(out), formats=("kicad", "altium"), say=lambda _: None)
+    conn = sqlite3.connect(out / library.ALTIUM_SQLITE)
+    assert [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")] == ["Passives"]

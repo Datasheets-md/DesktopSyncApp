@@ -10,6 +10,7 @@ import olefile
 import pytest
 
 from datasheets_md import altium, library, sync
+from datasheets_md.http import ApiError
 from datasheets_md.repo import Repo
 
 FIXTURES = Path(__file__).parent / "fixtures" / "altium"
@@ -114,6 +115,8 @@ class AltiumServer:
     def get(self, path, params=None, raw=False, **_):
         if path == "/workspace/components/":
             return {"components": self.components, "has_next": False}
+        if path == "/workspace/cad-library/":
+            raise ApiError("not found", 404)  # a server before #1325: the part files are the rows
         if path == "/workspace/components/cad-export/":
             assert params["ecad"] == "altium"
             return {"parts": self.parts, "total_count": len(self.parts), "has_next": False}
@@ -159,7 +162,7 @@ def test_the_database_names_each_parts_symbol_and_footprint_and_altium_gets_a_db
     assert ("FieldName=Diodes.Footprint Ref|TableNameOnly=Diodes|FieldNameOnly=Footprint Ref|FieldType=1"
             "|ParameterName=[Footprint Ref]|") in dblib
 
-    library.build(type("C", (), {"get": lambda *a, **k: {"components": [], "has_next": False}})(), str(out),
+    library.build(type("C", (), {"get": lambda *a, **k: {"parts": [], "has_next": False}})(), str(out),
                   formats=(), sqlite=True, say=lambda _: None)
     assert not (out / library.DBLIB).exists()
 

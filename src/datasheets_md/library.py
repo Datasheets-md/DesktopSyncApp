@@ -3,8 +3,10 @@
 A port of dBsync 1.4.0's run_sync without the document mirrors: one SQLite
 database (a table per category), the KiCad database-library descriptor that
 points at it, the merged symbol library, the footprint folder and the project
-lib-tables. Inputs are the same two calls as dBsync (`workspace/components/`
-and `workspace/components/cad-export/`). Everything here is generated.
+lib-tables. The SQLite rows come from `workspace/cad-library/`, built by the
+server under the workspace's CAD mapping (its categories, its columns, price
+and stock); the parts come from `workspace/components/cad-export/`.
+Everything here is generated.
 
 The Altium library is `datasheets.SchLib` + `datasheets.PcbLib`, joined (`altium.py`)
 from each part's own files, which `cad-export?ecad=altium` links. They are kept in
@@ -27,6 +29,7 @@ from .http import ApiError
 
 LIB = "datasheets"
 SQLITE = f"{LIB}.sqlite"
+ALTIUM_SQLITE = f"{LIB}-altium.sqlite"   # only while Altium's mapping is not KiCad's
 DBL = f"{LIB}.kicad_dbl"
 ALTIUM_FILES = (f"{LIB}.SchLib", f"{LIB}.PcbLib")
 DBLIB = f"{LIB}.DbLib"
@@ -37,7 +40,8 @@ DOWNLOADS = 8
 KEY_COLUMN = "IPN"
 CAD_PAGE = 100
 STANDARD_COLUMNS = ["IPN", "Value", "Description", "Symbols", "Footprints", "Manufacturer", "MPN", "Package",
-                    "Category", "Datasheet", "ComponentUrl", "Stock", "Price_USD", "DigiKey_PN"]
+                    "Category", "Datasheet", "ComponentUrl"]
+LIBRARY_PAGE = 500
 # parameters.jsonl sections that are not parameters: the CAD review and the package block
 _NON_PARAM_SECTIONS = {"cad_review", "package_dimensions", "package_drawing", "land_pattern"}
 _PACKAGE_KEYS = {"package", "package/case", "case", "package / case"}
@@ -105,6 +109,31 @@ def read_component(part_yaml, parameters):
         "category": meta.get("category") or "",
         "parameters": [p for p in params if p["key"].strip().lower() not in promoted],
     }
+
+
+def fetch_rows(client, ecad, say=print, limit=LIBRARY_PAGE):
+    """The library rows the server builds under the workspace mapping for `ecad`'s export
+    (`workspace/cad-library/`: its categories are the tables, its exported rules the columns,
+    distributor price and stock included), shaped like read_component, and the mapping's
+    {"id", "name", "tables": {table: [column, ...]}} (None without one). None from a server
+    without the endpoint, which leaves the part files to build from."""
+    components, page = [], 1
+    while True:
+        try:
+            payload = client.get("/workspace/cad-library/", params={"ecad": ecad, "page": page, "limit": limit})
+        except ApiError as e:
+            if e.status == 404:
+                return None
+            raise
+        components += [{"part_number": r["part_number"], "description": r["description"],
+                        "manufacturer": r["manufacturer"], "package": r["package"], "category": r["table"],
+                        "value": r["value"], "parameters": [{"key": k, "value": v} for k, v in r["values"].items()]}
+                       for r in payload["parts"]]
+        say(f"  library/ rows {len(components)}")
+        if not payload.get("has_next"):
+            mapping = payload.get("mapping")
+            return components, mapping and {**mapping, "tables": payload.get("tables") or {}}
+        page += 1
 
 
 def cad_entries(client, cache_dir, ecad, delta=None, say=print):
@@ -180,7 +209,9 @@ def _dedup(columns):
     return out
 
 
-def param_columns(components):
+def param_columns(components, mapping=None):
+    """Every parameter column, in the mapping's order (its tables' rule order) when there is
+    one, else alphabetical."""
     standard = {c.lower() for c in STANDARD_COLUMNS}
     seen = {}
     for comp in components:
@@ -188,12 +219,15 @@ def param_columns(components):
             column = sanitize_column(p["key"])
             if column and column.lower() not in standard:
                 seen.setdefault(column.lower(), column)
-    return sorted(seen.values())
+    order = {sanitize_column(c).lower(): n for n, c in
+             enumerate(_dedup(c for columns in ((mapping or {}).get("tables") or {}).values() for c in columns))}
+    return sorted(seen.values(), key=lambda c: (order.get(c.lower(), len(order)), c))
 
 
 def _row(comp, columns, delivered):
     refs = delivered.get(comp["part_number"]) or {}
-    row = {"IPN": comp["part_number"], "Value": comp["part_number"], "Description": comp["description"],
+    row = {"IPN": comp["part_number"], "Value": comp.get("value") or comp["part_number"],
+           "Description": comp["description"],
            "Symbols": refs.get("symbol") or "", "Footprints": refs.get("footprint") or "",
            "Manufacturer": comp["manufacturer"], "MPN": comp["part_number"], "Package": comp["package"],
            "Category": comp["category"]}
@@ -208,6 +242,14 @@ def _row(comp, columns, delivered):
     return row
 
 
+def _remove_sqlite(path):
+    for suffix in ("", "-wal", "-shm"):
+        try:
+            os.remove(path + suffix)
+        except FileNotFoundError:
+            pass
+
+
 def write_sqlite(path, components, columns, delivered, altium=False):
     """Rewrite the database: one table per category keyed by IPN, with Altium's link columns
     when `altium`. A table gets only the `columns` its own parts fill. Returns {table: those columns}."""
@@ -216,11 +258,7 @@ def write_sqlite(path, components, columns, delivered, altium=False):
         if comp["part_number"]:
             name = sanitize_table(comp["category"] or "") or "Uncategorized"
             tables.setdefault(name, []).append(_row(comp, set(columns), delivered))
-    for suffix in ("", "-wal", "-shm"):
-        try:
-            os.remove(path + suffix)
-        except FileNotFoundError:
-            pass
+    _remove_sqlite(path)
     conn, out = sqlite3.connect(path), {}
     try:
         cur = conn.cursor()
@@ -243,8 +281,7 @@ def write_sqlite(path, components, columns, delivered, altium=False):
 
 _COMMON_FIELDS = [
     ("Value", True, True, False), ("Manufacturer", False, True, True), ("MPN", False, True, True),
-    ("Package", False, True, True), ("Category", False, True, True), ("Stock", False, True, True),
-    ("Price_USD", False, True, True), ("DigiKey_PN", False, True, True), ("Datasheet", False, False, False),
+    ("Package", False, True, True), ("Category", False, True, True), ("Datasheet", False, False, False),
     ("ComponentUrl", False, False, False),
 ]
 
@@ -443,6 +480,7 @@ def _remove_altium(out_dir):
     for name in (*ALTIUM_FILES, DBLIB):
         if os.path.exists(os.path.join(out_dir, name)):
             os.remove(os.path.join(out_dir, name))
+    _remove_sqlite(os.path.join(out_dir, ALTIUM_SQLITE))
 
 
 def build_altium(client, out_dir, cache_dir, say=print, delta=None):
@@ -503,10 +541,19 @@ def build(client, out_dir, *, components=(), formats=("kicad",), sqlite=True, ca
         return {"files": {}, "components": 0, "tables": 0, "symbols": 0, "footprints": 0}
     os.makedirs(out_dir, exist_ok=True)
     say("Building library/...")
-    components = list(components)
+    # the server's rows under the CAD mapping; the pulled part files on a server without them
+    fetched = fetch_rows(client, "kicad" if kicad or not altium else "altium", say)
+    components, mapping = fetched if fetched is not None else (list(components), None)
+    alt_components, alt_mapping, alt_sqlite = components, mapping, SQLITE
+    if fetched is not None and kicad and altium:
+        head = client.get("/workspace/cad-library/", params={"ecad": "altium", "limit": 1}).get("mapping")
+        if (head or {}).get("id") != (mapping or {}).get("id"):
+            (alt_components, alt_mapping), alt_sqlite = fetch_rows(client, "altium", say), ALTIUM_SQLITE
+    if alt_sqlite == SQLITE:
+        _remove_sqlite(os.path.join(out_dir, ALTIUM_SQLITE))
     parts = cad_entries(client, cache_dir, "kicad", delta, say) if kicad else []
     delivered = ref_map(parts) if kicad else {}
-    columns = param_columns(components)
+    columns = param_columns(components, mapping)
     hashes, symbols, footprints = {}, 0, 0
     if altium:
         written, altium_symbols, altium_footprints, links = build_altium(client, out_dir, cache_dir, say, delta)
@@ -516,9 +563,12 @@ def build(client, out_dir, *, components=(), formats=("kicad",), sqlite=True, ca
         say(f"library/ Altium: {altium_symbols} symbols in {ALTIUM_FILES[0]}, "
             f"{altium_footprints} footprints in {ALTIUM_FILES[1]}")
     tables = write_sqlite(os.path.join(out_dir, SQLITE), components, columns, delivered, altium=altium)
+    alt_tables = tables if alt_sqlite == SQLITE else write_sqlite(
+        os.path.join(out_dir, alt_sqlite), alt_components, param_columns(alt_components, alt_mapping), delivered,
+        altium=True)
     if altium and hashes and sqlite:
         hashes[DBLIB] = _write(os.path.join(out_dir, DBLIB),
-                               dblib_document(tables, os.path.abspath(os.path.join(out_dir, SQLITE))))
+                               dblib_document(alt_tables, os.path.abspath(os.path.join(out_dir, alt_sqlite))))
     if kicad:
         hashes[DBL] = _write(os.path.join(out_dir, DBL), json.dumps(dbl_document(tables), indent=4))
         if parts:
