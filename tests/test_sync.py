@@ -596,3 +596,22 @@ def test_flag_removal_posts_the_part_number_to_its_part_or_a_family_member(repo,
                     (url, {"part_number": "SN74HC00X", "reason": ""})]
     assert "Removal of SN74HC00X suggested" in capsys.readouterr().out
     assert cli.main(["-C", str(repo.root), "flag-removal", "SN74HC00X"]) == 1, "no part of its own needs --family-of"
+
+
+def test_distributors_yaml_follows_the_server_and_never_rebuilds_the_library(repo, server):
+    """A part's stored distributor listings: downloaded when their etag moves, written as sent,
+    dropped once the server stops listing them, and never a reason to rebuild the CAD library."""
+    path = f"{PATH}/distributors.yaml"
+    assert not repo.working(path).exists()
+    server.distributors[PATH] = "checked_at: '2026-12-22'\nstock: 1200\n"
+    report = sync.pull(repo, server)
+    assert report["changed_distributor_files"] == 1 and not report["library_built"]
+    assert repo.read(repo.working(path)) == server.distributors[PATH]
+    assert sync.status(repo)["clean"]
+    assert sync.pull(repo, server)["changed_distributor_files"] == 0
+    server.distributors[PATH] = "checked_at: '2026-12-23'\nstock: 900\n"
+    sync.pull(repo, server)
+    assert "stock: 900" in repo.read(repo.working(path))
+    server.distributors.clear()
+    sync.pull(repo, server)
+    assert not repo.working(path).exists() and not repo.state["distributors"]

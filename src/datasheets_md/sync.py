@@ -30,6 +30,8 @@ MARKDOWN = "datasheet.md"      # one per family folder, and per additional docum
 IMAGES = "images"               # the figures datasheet.md links to, next to it
 DOCUMENTS = "documents"         # a family folder's additional documents
 FAMILY_FILES = ("family.yaml", "ordering.csv")   # the family folder's own editable files
+# a part's stored distributor listings: read-only, outside its revisions (manifest `distributors`)
+DISTRIBUTORS = "distributors.yaml"
 LIBRARY_DIR = "library"
 CAD_TOOL_NAMES = {"kicad": "KiCad", "altium": "Altium", "concept_hdl": "Allegro / Concept HDL"}
 
@@ -140,6 +142,17 @@ def _family_todo(repo, manifest):
     have = _family_files(repo)
     return {f"{folder}/{name}": etag for folder, names in (manifest.get("families") or {}).items()
             for name, etag in names.items() if have.get(folder, {}).get(name) != etag}
+
+
+def _distributor_files(repo):
+    """{path: etag} of the distributors.yaml files in the working copy."""
+    return repo.state.setdefault("distributors", {})
+
+
+def _listed_distributors(manifest):
+    """{path: etag} of the distributors.yaml files the server lists; {} from an older server."""
+    return {f"{folder}/{name}": etag for folder, names in (manifest.get("distributors") or {}).items()
+            for name, etag in names.items()}
 
 
 def _drop_family_files(repo, manifest, report):
@@ -355,8 +368,16 @@ def fetch(repo, client, say=_quiet):
         for path, got in batch.items():
             repo.write(repo.incoming(path), got["content"])
             pending_families[path] = got["etag"]
+    have_distributors, pending_distributors = _distributor_files(repo), {}
+    changed_distributors = [path for path, etag in _listed_distributors(manifest).items()
+                            if have_distributors.get(path) != etag]
+    for batch in _download(client, changed_distributors, say):
+        for path, got in batch.items():
+            repo.write(repo.incoming(path), got["content"])
+            pending_distributors[path] = got["etag"]
     repo.write(incoming / "manifest.json", json.dumps({"manifest": manifest, "pending": pending,
-                                                       "datasheets": pending_sheets, "families": pending_families}))
+                                                       "datasheets": pending_sheets, "families": pending_families,
+                                                       "distributors": pending_distributors}))
     _remember_upstream(repo, manifest)
     repo.save()
     new = [p for p in manifest["parts"] if p["uuid"] not in known]
@@ -366,6 +387,7 @@ def fetch(repo, client, say=_quiet):
     return {"changed_files": len(pending) + len(pending_families), "changed_parts": len(changed_parts - {p["uuid"] for p in new}),
             "new_parts": len(new), "removed_parts": len(gone), "moved_parts": len(moved),
             "changed_datasheets": len(pending_sheets), "changed_family_files": len(pending_families),
+            "changed_distributor_files": len(pending_distributors),
             "upstream": upstream_notes(repo)}
 
 
@@ -485,6 +507,15 @@ def pull(repo, client, *, rebuild_library=False, say=_quiet):
         if dirty:
             report["kept"].append(entry["path"])
             report["warnings"].append(f"{entry['path']} was removed on the server but has local edits; kept, untracked")
+    # distributors.yaml is the server's, never pushed: written as sent, dropped once unlisted
+    have = _distributor_files(repo)
+    for path, etag in (saved.get("distributors") or {}).items():
+        repo.put(path, repo.read(repo.incoming(path)))
+        have[path] = etag
+    listed = _listed_distributors(manifest)
+    for path in [p for p in have if p not in listed]:
+        repo.remove(path)
+        del have[path]
     repo.state["renderer"] = manifest["renderer"]
     repo.state["cursor"] = manifest.get("cursor")
     repo.state["cad_epoch"] = manifest.get("cad_epoch")

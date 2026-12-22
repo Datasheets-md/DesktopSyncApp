@@ -53,8 +53,8 @@ shell; add `--json` to any command for machine-readable output.
 - To confirm a row is right, run `dsmd confirm <part> <k>` (or change its
   `review` from `unchecked` to `confirmed`). Unconfirming a parameter row is
   not supported. Every confirmation carries your name and the time.
-- Never edit `library/` (generated) or `part.yaml` (read-only); `push`
-  refuses them. `dsmd restore <path>` undoes a local edit.
+- Never edit `library/` (generated), `part.yaml` or `distributors.yaml`
+  (read-only); `push` refuses them. `dsmd restore <path>` undoes a local edit.
 - In `datasheet.md` change the text under a `{{para:...}}`, `{{table:...}}`
   or `{{figure:...}}` line (a figure's text is its caption). Keep every
   `## Page N` heading, `{{section:...}}` line and marker line as pulled and in
@@ -388,6 +388,32 @@ part numbers"); the push then pulls, which brings the new part's folder. A row
 cannot be removed here (`dsmd part rm` removes a part from the workspace,
 `dsmd flag-removal` suggests removing a public one). The ordering table is the
 family's only: no part's `parameters.jsonl` repeats it.
+
+## Price and stock
+
+`distributors.yaml` in a part's folder holds what its distributors sell it at,
+as datasheets.md last stored it. It is never live: each listing carries its own
+`checked_at`, and the top-level `checked_at` is the oldest of them, so the
+summary is no newer than that. Say the date whenever you quote a price or a
+stock count. A part with no stored listing has no file (nobody has opened its
+Distributors page in the web app yet, and it has no DigiKey listing).
+
+- `median_unit_price`: the median unit price at 1, 10, 100, 1000 and 10000
+  pieces across the listings, in `currency` (the one most listings use); null
+  where no listing prices that quantity.
+- `stock`: the global stock, the sum of each distributor's best-stocked
+  listing; `in_stock_at`: how many distributors have any.
+- `listings`: one per distributor listing -- `distributor`, its own
+  `part_number` and `url`, `stock`, `currency`, `price_breaks`
+  (`{quantity, unit_price}`, a unit price applies from its quantity up),
+  `minimum_order_quantity`, `lead_time`, `lifecycle` (e.g. Active, Not For New
+  Designs, Discontinued) and `checked_at`.
+
+The file changes without the part changing: a pull brings a new one whenever
+the listings were refreshed on the server (opening the part's Distributors page
+refreshes those older than a day). You cannot refresh them from dsmd. When the
+user needs current numbers, give them the date and the part's `web_url` (in
+`part.yaml`), where opening the Distributors page fetches fresh ones.
 
 ## Adding part numbers
 
