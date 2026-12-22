@@ -9,6 +9,18 @@ pip install datasheets-md             # the dsmd CLI
 pip install datasheets-md-gui         # CLI + the datasheets.md Desktop app (adds PySide6 to an existing install)
 ```
 
+On Windows, without Python: download `dsmd-setup-<version>.exe`, or in PowerShell
+
+```powershell
+irm https://raw.githubusercontent.com/Datasheets-md/DesktopSyncApp/main/packaging/windows/install.ps1 | iex
+```
+
+Both install the desktop app and the CLI for your user with a private uv and
+Python in `~\.datasheets-md`, and offer to remove any other dsmd install first.
+Running either again upgrades. The setup also installs the SQLite ODBC driver
+KiCad needs for `datasheets.kicad_dbl` when it is missing (x64 and ARM64 Windows;
+Windows asks for admin rights for that step only). See `packaging/windows/install.ps1`.
+
 Ubuntu/Debian refuse a system-wide `pip install` ("externally-managed-environment").
 Install into a venv and link the command onto your PATH:
 
@@ -135,3 +147,21 @@ Standalone desktop binaries (no Python needed) are built by
 `.github/workflows/build.yml` with PyInstaller from `packaging/desktop_app.py`.
 The app's fonts and icons are subset into `src/datasheets_md/gui/assets/` by
 `packaging/gui_assets.py` (rerun it after adding an icon).
+
+## Privacy
+
+dsmd sends your workspace data only to the datasheets.md server you sign in to
+(`https://api.datasheets.md` unless you pick another), under the
+[datasheets.md privacy policy](https://datasheets.md/privacy). It has no
+telemetry, analytics or crash reporting.
+
+Two other requests carry no data about you or your workspace:
+
+- the release check asks PyPI (`https://pypi.org`) for the latest version once
+  an hour; `DSMD_NO_UPDATE_CHECK=1` turns it off;
+- the Windows installer downloads uv and Python from GitHub and dsmd from PyPI.
+
+## License and code signing
+
+MIT, see [LICENSE](LICENSE). The Windows installer is signed under the
+[code signing policy](CODE_SIGNING_POLICY.md).

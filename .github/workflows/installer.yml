@@ -1,0 +1,136 @@
+name: Windows installer
+
+# dsmd-setup.exe installs the latest release from PyPI, so it is rebuilt only when
+# the installer changes, not per release. It bundles the SQLite ODBC driver, built
+# here for every Windows architecture (upstream publishes no ARM64 build).
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ['packaging/windows/**', '.github/workflows/installer.yml']
+
+jobs:
+  odbc-driver:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, msvc: amd64 }
+          - { arch: x86, msvc: amd64_x86 }
+          - { arch: arm64, msvc: amd64_arm64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Build sqlite3odbc.dll
+        shell: powershell
+        run: packaging\windows\build-odbc.ps1 -Arch ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: odbc-${{ matrix.arch }}
+          path: packaging/windows/odbc/
+
+  smoke-test:
+    needs: odbc-driver
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: powershell      # Windows PowerShell 5.1, what users have
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: odbc-*
+          path: packaging/windows/odbc
+          merge-multiple: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: A pip install is found and removed, the desktop app installed with the ODBC driver
+        run: |
+          $ErrorActionPreference = 'Continue'      # pip show's "not found" goes to stderr
+          python -m pip install -q datasheets-md
+          & packaging\windows\install.ps1 -Yes
+          if ($LASTEXITCODE) { throw "install failed" }
+          python -m pip show -q datasheets-md 2>$null
+          if (-not $LASTEXITCODE) { throw "the pip install is still there" }
+          if (-not (Test-Path "$HOME\.datasheets-md\bin\dsmd-gui.exe")) { throw "no dsmd-gui.exe" }
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Programs'))\dBsync.lnk")) { throw "no Start menu shortcut" }
+          & "$HOME\.datasheets-md\bin\dsmd.exe" --version
+
+      - name: The ODBC driver opens a SQLite file from 64-bit and 32-bit programs
+        run: |
+          $test = {
+              $db = Join-Path $env:TEMP 'odbc-test.sqlite'
+              $c = New-Object System.Data.Odbc.OdbcConnection "Driver={SQLite3 ODBC Driver};Database=$db"
+              $c.Open()
+              $cmd = $c.CreateCommand()
+              $cmd.CommandText = 'select sqlite_version()'
+              "$env:PROCESSOR_ARCHITECTURE process: SQLite $($cmd.ExecuteScalar())"
+              $c.Close()
+          }
+          & $test
+          & "$env:SystemRoot\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command $test
+          if ($LASTEXITCODE) { throw "the 32-bit driver failed" }
+
+      - name: As `irm | iex` runs it (no bundled driver), a re-run upgrades in place
+        run: |
+          Get-Content -Raw packaging\windows\install.ps1 | Invoke-Expression
+          & "$HOME\.datasheets-md\uv\uv.exe" --version
+          & "$HOME\.datasheets-md\bin\dsmd.exe" update --check
+
+      - name: Uninstall
+        run: |
+          & packaging\windows\install.ps1 -Uninstall
+          if (Test-Path "$HOME\.datasheets-md\bin") { throw "bin is still there" }
+
+  build:
+    needs: smoke-test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: odbc-*
+          path: packaging/windows/odbc
+          merge-multiple: true
+
+      - name: Build dsmd-setup-<version>.exe
+        id: setup
+        shell: powershell
+        run: |
+          $version = [regex]::Match((Get-Content -Raw packaging\windows\dsmd-setup.iss), '#define InstallerVersion "([^"]+)"').Groups[1].Value
+          if (-not $version) { throw "no InstallerVersion in dsmd-setup.iss" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { throw "choco failed" } }
+          & $iscc packaging\windows\dsmd-setup.iss
+          if ($LASTEXITCODE) { throw "ISCC failed" }
+
+      - name: The setup installs silently, with the desktop shortcut and the driver
+        shell: powershell
+        run: |
+          Start-Process packaging\windows\Output\dsmd-setup-${{ steps.setup.outputs.version }}.exe '/VERYSILENT /SUPPRESSMSGBOXES /TASKS=desktopicon' -Wait
+          if (-not (Test-Path "$HOME\.datasheets-md\bin\dsmd-gui.exe")) { throw "no dsmd-gui.exe" }
+          foreach ($dir in [Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('Desktop')) {
+              $link = (New-Object -ComObject Shell.Application).NameSpace($dir).ParseName('dBsync.lnk')
+              if (-not $link) { throw "no dBsync.lnk in $dir" }
+              $id = $link.ExtendedProperty('System.AppUserModel.ID')
+              if ($id -ne 'md.datasheets.dbsync') { throw "$dir\dBsync.lnk has AppUserModelID '$id'" }
+          }
+          if (-not (Get-ItemProperty 'HKLM:\SOFTWARE\ODBC\ODBCINST.INI\SQLite3 ODBC Driver' -ErrorAction SilentlyContinue)) { throw "no ODBC driver" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsmd-setup-${{ steps.setup.outputs.version }}
+          path: packaging/windows/Output/dsmd-setup-${{ steps.setup.outputs.version }}.exe
