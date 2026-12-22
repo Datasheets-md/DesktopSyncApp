@@ -54,6 +54,8 @@ class FakeServer:
         self.families = {SHEET: {"family.yaml": "category: Logic\npart_number_schema:\n  segments: []\n",
                                  "ordering.csv": "Part Number\nSN74HC00N\n"}}
         self.settings = {"settings/mappings/1-default.yaml": "name: default\n", "settings/symbol_style.yaml": "style: {}\n"}
+        # {part folder: text}: the part's stored distributor listings (read-only, no revision)
+        self.distributors = {}
         self.pushes = []
         self.feedback = []
         self.reject = None
@@ -76,6 +78,7 @@ class FakeServer:
     def _files(self):
         out = {p: t for p, t in self.settings.items()}
         out.update({f"{folder}/{n}": t for folder, files in self.families.items() for n, t in files.items()})
+        out.update({f"{folder}/distributors.yaml": t for folder, t in self.distributors.items()})
         for part in self.parts.values():
             out.update({f"{part['path']}/{n}": t for n, t in part["files"].items()})
         return out
@@ -96,6 +99,7 @@ class FakeServer:
                    "pdfs": {f: {"name": d["name"], "etag": etag(d["data"].decode()), "part": d["part"]}
                             for f, d in self.pdfs.items()},
                    "families": {f: {n: etag(t) for n, t in files.items()} for f, files in self.families.items()},
+                   "distributors": {f: {"distributors.yaml": etag(t)} for f, t in self.distributors.items()},
                    "upstream": {u: {"public_revision": d["to_revision"], "public_revision_base": d["to_revision"],
                                     "from_revision": d["from_revision"], "to_revision": d["to_revision"],
                                     "rows": len(d["rows"])} for u, d in self.updates.items()}}
