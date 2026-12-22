@@ -9,7 +9,7 @@
 
 [Setup]
 AppId={{6B0E2C1D-5F4A-4E8B-9C3D-2A7F1E9B4D60}
-AppName=dBsync (datasheets.md)
+AppName=datasheets.md Desktop
 AppVersion={#InstallerVersion}
 AppPublisher=datasheets.md
 AppPublisherURL=https://datasheets.md
@@ -30,7 +30,7 @@ OutputDir=Output
 OutputBaseFilename=dsmd-setup-{#InstallerVersion}
 SetupIconFile=..\..\icon.ico
 UninstallDisplayIcon={app}\icon.ico
-UninstallDisplayName=dBsync (datasheets.md)
+UninstallDisplayName=datasheets.md Desktop
 WizardStyle=modern
 
 [Files]
@@ -42,15 +42,15 @@ Source: "odbc\*"; DestDir: "{app}\odbc"; Flags: ignoreversion recursesubdirs
 Name: "desktopicon"; Description: "Create a desktop shortcut"
 
 ; install.ps1 puts dsmd-gui.exe there after the files are copied; uninstall removes the shortcuts.
-; dBsync sets this AppUserModelID on itself (datasheets_md/gui/app.py APP_ID): a shortcut
+; datasheets.md Desktop sets this AppUserModelID on itself (datasheets_md/gui/app.py APP_ID): a shortcut
 ; carrying the same one is where Windows takes the taskbar icon from. Without it the
 ; taskbar shows dsmd-gui.exe's, and uv's launcher has none.
 [Icons]
-Name: "{userprograms}\dBsync"; Filename: "{%USERPROFILE}\.datasheets-md\bin\dsmd-gui.exe"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\icon.ico"; AppUserModelID: "md.datasheets.dbsync"; Comment: "dBsync, the datasheets.md desktop app"
-Name: "{userdesktop}\dBsync"; Filename: "{%USERPROFILE}\.datasheets-md\bin\dsmd-gui.exe"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\icon.ico"; AppUserModelID: "md.datasheets.dbsync"; Tasks: desktopicon
+Name: "{userprograms}\datasheets.md Desktop"; Filename: "{%USERPROFILE}\.datasheets-md\bin\dsmd-gui.exe"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\icon.ico"; AppUserModelID: "md.datasheets.desktop"; Comment: "the datasheets.md Desktop app"
+Name: "{userdesktop}\datasheets.md Desktop"; Filename: "{%USERPROFILE}\.datasheets-md\bin\dsmd-gui.exe"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\icon.ico"; AppUserModelID: "md.datasheets.desktop"; Tasks: desktopicon
 
 [Run]
-Filename: "{%USERPROFILE}\.datasheets-md\bin\dsmd-gui.exe"; Description: "Start dBsync"; Flags: postinstall nowait skipifsilent; Check: Installed
+Filename: "{%USERPROFILE}\.datasheets-md\bin\dsmd-gui.exe"; Description: "Start datasheets.md Desktop"; Flags: postinstall nowait skipifsilent; Check: Installed
 
 [UninstallRun]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install.ps1"" -Uninstall -Yes"; Flags: runhidden; RunOnceId: "dsmd"
@@ -99,7 +99,7 @@ var
 begin
   if CurStep <> ssPostInstall then
     Exit;
-  WizardForm.StatusLabel.Caption := 'Installing dBsync: downloading Python and the app, a minute or two...';
+  WizardForm.StatusLabel.Caption := 'Installing datasheets.md Desktop: downloading Python and the app, a minute or two...';
   WizardForm.ProgressGauge.Style := npbstMarquee;
   Succeeded := ExecAndLogOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
     '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\install.ps1') + '" -Yes -NoShortcut',
@@ -110,7 +110,7 @@ begin
     Why := '';
     if OutputMemo.Lines.Count > 0 then
       Why := OutputMemo.Lines[OutputMemo.Lines.Count - 1] + #13#10#13#10;
-    SuppressibleMsgBox('Installing dBsync failed:' + #13#10#13#10 + Why + 'The full output is in ' +
+    SuppressibleMsgBox('Installing datasheets.md Desktop failed:' + #13#10#13#10 + Why + 'The full output is in ' +
       ExpandConstant('{app}\install.log') + '. Run the setup again to retry.', mbError, MB_OK, IDOK);
   end;
 end;

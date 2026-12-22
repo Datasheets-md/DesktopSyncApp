@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Installs dBsync, the datasheets.md desktop app, and the dsmd command line for the
+Installs the datasheets.md Desktop app, and the dsmd command line for the
 current user. No Python needed; admin rights only for the SQLite ODBC driver.
 
 .DESCRIPTION
@@ -24,7 +24,7 @@ param(
     [switch]$Yes,           # remove other dsmd installs without asking
     [switch]$KeepOthers,    # leave other dsmd installs alone
     [switch]$Uninstall,
-    [switch]$NoShortcut,    # the setup makes the Start menu shortcut, with dBsync's AppUserModelID
+    [switch]$NoShortcut,    # the setup makes the Start menu shortcut, with the app's AppUserModelID
     [switch]$OdbcDriver     # internal: the elevated half that installs the bundled ODBC driver
 )
 $ErrorActionPreference = 'Stop'
@@ -38,7 +38,7 @@ $BinDir = Join-Path $DsmdDir 'bin'
 $Uv = Join-Path $UvHome 'uv.exe'
 $Packages = @('datasheets-md-gui', 'datasheets-md')
 $Package = 'datasheets-md-gui'      # the desktop app; it brings the command line too
-$Shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'dBsync.lnk'
+$Shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'datasheets.md Desktop.lnk'
 $Icon = Join-Path $DsmdDir 'dbsync.ico'
 $IconUrl = 'https://raw.githubusercontent.com/Datasheets-md/DesktopSyncApp/main/icon.ico'
 $OdbcName = 'SQLite3 ODBC Driver'      # the driver datasheets.kicad_dbl names (datasheets_md/library.py)
@@ -149,8 +149,8 @@ function Remove-OtherInstalls {
 
 function Wait-AppClosed {
     while ($running = Get-Process dsmd, dsmd-gui -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$DsmdDir\*" }) {
-        if ($Yes) { throw 'dBsync / dsmd is running; close it and run the installer again' }
-        Read-Host 'dBsync / dsmd is running. Close it, then press Enter' | Out-Null
+        if ($Yes) { throw 'datasheets.md Desktop / dsmd is running; close it and run the installer again' }
+        Read-Host 'datasheets.md Desktop / dsmd is running. Close it, then press Enter' | Out-Null
     }
 }
 
@@ -186,7 +186,7 @@ function Set-Shortcut {
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut)
     $link.TargetPath = Join-Path $BinDir 'dsmd-gui.exe'
     $link.WorkingDirectory = $HOME
-    $link.Description = 'dBsync, the datasheets.md desktop app'
+    $link.Description = 'the datasheets.md Desktop app'
     if (Test-Path $Icon) { $link.IconLocation = $Icon }
     $link.Save()
 }
@@ -273,7 +273,7 @@ function Install-Dsmd {
     Test-Shadowed
     Write-Host ''
     Write-Host "Installed $version into $BinDir."
-    Write-Host 'Start dBsync from the Start menu.'
+    Write-Host 'Start datasheets.md Desktop from the Start menu.'
     Write-Host 'Open a new terminal to use dsmd; dsmd update (or this installer) upgrades it.'
 }
 

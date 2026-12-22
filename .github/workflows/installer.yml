@@ -64,7 +64,7 @@ jobs:
           python -m pip show -q datasheets-md 2>$null
           if (-not $LASTEXITCODE) { throw "the pip install is still there" }
           if (-not (Test-Path "$HOME\.datasheets-md\bin\dsmd-gui.exe")) { throw "no dsmd-gui.exe" }
-          if (-not (Test-Path "$([Environment]::GetFolderPath('Programs'))\dBsync.lnk")) { throw "no Start menu shortcut" }
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Programs'))\datasheets.md Desktop.lnk")) { throw "no Start menu shortcut" }
           & "$HOME\.datasheets-md\bin\dsmd.exe" --version
 
       - name: The ODBC driver opens a SQLite file from 64-bit and 32-bit programs
@@ -123,10 +123,10 @@ jobs:
           Start-Process packaging\windows\Output\dsmd-setup-${{ steps.setup.outputs.version }}.exe '/VERYSILENT /SUPPRESSMSGBOXES /TASKS=desktopicon' -Wait
           if (-not (Test-Path "$HOME\.datasheets-md\bin\dsmd-gui.exe")) { throw "no dsmd-gui.exe" }
           foreach ($dir in [Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('Desktop')) {
-              $link = (New-Object -ComObject Shell.Application).NameSpace($dir).ParseName('dBsync.lnk')
-              if (-not $link) { throw "no dBsync.lnk in $dir" }
+              $link = (New-Object -ComObject Shell.Application).NameSpace($dir).ParseName('datasheets.md Desktop.lnk')
+              if (-not $link) { throw "no datasheets.md Desktop.lnk in $dir" }
               $id = $link.ExtendedProperty('System.AppUserModel.ID')
-              if ($id -ne 'md.datasheets.dbsync') { throw "$dir\dBsync.lnk has AppUserModelID '$id'" }
+              if ($id -ne 'md.datasheets.desktop') { throw "$dir\datasheets.md Desktop.lnk has AppUserModelID '$id'" }
           }
           if (-not (Get-ItemProperty 'HKLM:\SOFTWARE\ODBC\ODBCINST.INI\SQLite3 ODBC Driver' -ErrorAction SilentlyContinue)) { throw "no ODBC driver" }
 
