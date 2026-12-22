@@ -53,8 +53,9 @@ shell; add `--json` to any command for machine-readable output.
 - To confirm a row is right, run `dsmd confirm <part> <k>` (or change its
   `review` from `unchecked` to `confirmed`). Unconfirming a parameter row is
   not supported. Every confirmation carries your name and the time.
-- Never edit `library/` (generated), `part.yaml` or `distributors.yaml`
-  (read-only); `push` refuses them. `dsmd restore <path>` undoes a local edit.
+- Never edit `library/` (generated) or `part.yaml` (read-only); `push`
+  refuses them. Nor `distributors.yaml`: it is never pushed, and the next pull
+  that brings a new one overwrites it. `dsmd restore <path>` undoes a local edit.
 - In `datasheet.md` change the text under a `{{para:...}}`, `{{table:...}}`
   or `{{figure:...}}` line (a figure's text is its caption). Keep every
   `## Page N` heading, `{{section:...}}` line and marker line as pulled and in
