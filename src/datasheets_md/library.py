@@ -3,13 +3,13 @@
 A port of dBsync 1.4.0's run_sync without the document mirrors: one SQLite
 database (a table per category), the KiCad database-library descriptor that
 points at it, the merged symbol library, the footprint folder and the project
-lib-tables. The SQLite rows come from `workspace/cad-library/`, built by the
+lib-tables. The SQLite rows come from `workspace/cad-library/database/`, built by the
 server under the workspace's CAD mapping (its categories, its columns, price
-and stock); the parts come from `workspace/components/cad-export/`.
+and stock); the parts come from `workspace/cad-library/files/`.
 Everything here is generated.
 
 The Altium library is `datasheets.SchLib` + `datasheets.PcbLib`, joined (`altium.py`)
-from each part's own files, which `cad-export?ecad=altium` links. They are kept in
+from each part's own files, which `cad-library/files?ecad=altium` links. They are kept in
 a cache by realization, so a pull downloads only the parts whose CAD changed.
 """
 import hashlib
@@ -77,7 +77,7 @@ def _cad_pages(client, say, ecad, extra):
     parts, page = [], 1
     while True:
         params = {"limit": CAD_PAGE, "page": page, **({"ecad": ecad} if ecad != "kicad" else {}), **extra}
-        payload = client.get("/workspace/components/cad-export/", params=params, retry_timeouts=False) or {}
+        payload = client.get("/workspace/cad-library/files/", params=params, retry_timeouts=False) or {}
         parts += payload.get("parts") or []
         if "total_count" in payload:
             say(f"  library/ {'Altium ' if ecad == 'altium' else ''}CAD {len(parts)}/{payload['total_count']}")
@@ -113,14 +113,14 @@ def read_component(part_yaml, parameters):
 
 def fetch_rows(client, ecad, say=print, limit=LIBRARY_PAGE):
     """The library rows the server builds under the workspace mapping for `ecad`'s export
-    (`workspace/cad-library/`: its categories are the tables, its exported rules the columns,
+    (`workspace/cad-library/database/`: its categories are the tables, its exported rules the columns,
     distributor price and stock included), shaped like read_component, and the mapping's
     {"id", "name", "tables": {table: [column, ...]}} (None without one). None from a server
     without the endpoint, which leaves the part files to build from."""
     components, page = [], 1
     while True:
         try:
-            payload = client.get("/workspace/cad-library/", params={"ecad": ecad, "page": page, "limit": limit})
+            payload = client.get("/workspace/cad-library/database/", params={"ecad": ecad, "page": page, "limit": limit})
         except ApiError as e:
             if e.status == 404:
                 return None
@@ -137,7 +137,7 @@ def fetch_rows(client, ecad, say=print, limit=LIBRARY_PAGE):
 
 
 def cad_entries(client, cache_dir, ecad, delta=None, say=print):
-    """Every part's cad-export entry for `ecad`, in part-number order (Redmine #1240).
+    """Every part's cad-library/files entry for `ecad`, in part-number order (Redmine #1240).
 
     The entries are kept one file per part in `cache_dir/entries/<ecad>/`. `delta`
     ({"epoch", "changed", "gone"}, from the sync manifest) re-reads only the `changed`
@@ -546,7 +546,7 @@ def build(client, out_dir, *, components=(), formats=("kicad",), sqlite=True, ca
     components, mapping = fetched if fetched is not None else (list(components), None)
     alt_components, alt_mapping, alt_sqlite = components, mapping, SQLITE
     if fetched is not None and kicad and altium:
-        head = client.get("/workspace/cad-library/", params={"ecad": "altium", "limit": 1}).get("mapping")
+        head = client.get("/workspace/cad-library/database/", params={"ecad": "altium", "limit": 1}).get("mapping")
         if (head or {}).get("id") != (mapping or {}).get("id"):
             (alt_components, alt_mapping), alt_sqlite = fetch_rows(client, "altium", say), ALTIUM_SQLITE
     if alt_sqlite == SQLITE:

@@ -9,14 +9,14 @@ from datasheets_md import library, sync
 
 
 class CadServer:
-    """cad-export over {uuid: part_number}; records which parts each call asked for."""
+    """cad-library/files over {uuid: part_number}; records which parts each call asked for."""
     server = "https://api.test"
 
     def __init__(self, parts):
         self.parts, self.asked, self.version = dict(parts), [], 1
 
     def get(self, path, params=None, **_):
-        assert path == "/workspace/components/cad-export/"
+        assert path == "/workspace/cad-library/files/"
         wanted = params["parts"].split(",") if "parts" in params else sorted(self.parts)
         self.asked.append(params.get("parts"))
         return {"parts": [{"uuid": u, "part_number": self.parts[u], "kicad_sym": f"v{self.version}"}

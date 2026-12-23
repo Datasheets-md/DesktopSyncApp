@@ -76,7 +76,7 @@ def test_switching_format_removes_the_other_ones_files(repo, tmp_path):
 
 
 class KicadServer:
-    """cad-export (KiCad) whose footprint names its STEP `./R0805.step`, and the file it links."""
+    """cad-library/files (KiCad) whose footprint names its STEP `./R0805.step`, and the file it links."""
     server = "https://api.test"
 
     def __init__(self):
@@ -90,9 +90,9 @@ class KicadServer:
     def get(self, path, params=None, raw=False, **_):
         if path == "/workspace/components/":
             return {"components": [], "has_next": False}
-        if path == "/workspace/cad-library/":
+        if path == "/workspace/cad-library/database/":
             raise ApiError("not found", 404)
-        if path == "/workspace/components/cad-export/":
+        if path == "/workspace/cad-library/files/":
             return {"parts": self.parts, "has_next": False}
         self.downloads.append(path)
         return type("R", (), {"content": b"ISO-10303-21;"})()
@@ -129,14 +129,14 @@ def test_each_category_table_carries_only_the_parameters_its_parts_fill(tmp_path
 
 
 class MappedServer:
-    """workspace/cad-library/ under a CAD mapping: KiCad's and Altium's are `kicad` and `altium`."""
+    """workspace/cad-library/database/ under a CAD mapping: KiCad's and Altium's are `kicad` and `altium`."""
     server = "https://api.test"
 
     def __init__(self, altium_mapping=1):
         self.mappings = {"kicad": 1, "altium": altium_mapping}
 
     def get(self, path, params=None, **_):
-        if path == "/workspace/cad-library/":
+        if path == "/workspace/cad-library/database/":
             ecad = params["ecad"]
             mapping = {"id": self.mappings[ecad], "name": f"m{self.mappings[ecad]}",
                        "tables": {"Resistors": ["Tolerance", "Price", "Stock"]}}
@@ -145,7 +145,7 @@ class MappedServer:
                     "parts": [{"part_number": "RC0603", "description": "10k 1%", "manufacturer": "Yageo",
                                "package": "0603", "table": table, "value": "10k",
                                "values": {"Stock": "900", "Price": "0.02", "Tolerance": "1%"}}]}
-        if path == "/workspace/components/cad-export/":
+        if path == "/workspace/cad-library/files/":
             return {"parts": [], "has_next": False}
         raise ApiError("unexpected", 404)
 

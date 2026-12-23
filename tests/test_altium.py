@@ -96,7 +96,7 @@ def test_the_merged_files_read_back_as_cfb():
 
 
 class AltiumServer:
-    """cad-export?ecad=altium and the file downloads it links."""
+    """cad-library/files?ecad=altium and the file downloads it links."""
 
     def __init__(self, pns):
         self.server = "https://api.test"
@@ -115,9 +115,9 @@ class AltiumServer:
     def get(self, path, params=None, raw=False, **_):
         if path == "/workspace/components/":
             return {"components": self.components, "has_next": False}
-        if path == "/workspace/cad-library/":
+        if path == "/workspace/cad-library/database/":
             raise ApiError("not found", 404)  # a server before #1325: the part files are the rows
-        if path == "/workspace/components/cad-export/":
+        if path == "/workspace/cad-library/files/":
             assert params["ecad"] == "altium"
             return {"parts": self.parts, "total_count": len(self.parts), "has_next": False}
         self.downloads.append(path)

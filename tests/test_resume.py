@@ -121,7 +121,7 @@ def test_another_workspaces_unfinished_clone_is_not_continued(server, down, tmp_
         sync.clone(server, "7", folder)
 
 
-CAD = "/workspace/components/cad-export/"
+CAD = "/workspace/cad-library/files/"
 
 
 def test_a_failed_library_leaves_a_finished_clone_and_the_next_pull_builds_it(server, down, tmp_path):

@@ -137,7 +137,7 @@ class FakeServer:
         if path == "/workspace/mappings/system-categories/":
             return {"categories": [{"id": "c1", "name": "ICs", "parent_id": None, "parts": 1},
                                    {"id": "c2", "name": "Logic", "parent_id": "c1", "parts": 0}]}
-        if path == "/workspace/components/cad-export/":
+        if path == "/workspace/cad-library/files/":
             return {"parts": []}
         if path.startswith("/workspace/components/") and path.endswith("/revisions/"):
             return {"upstream_update": self.updates.get(path.split("/")[3])}
