@@ -31,7 +31,7 @@ pdf = true
 
 [library]
 # The CAD library built in library/ on pull: "workspace" follows the workspace's CAD
-# tool (set on the web), or "kicad", "altium", "none"; a list (["kicad", "altium"])
+# tool (set on the web), or "kicad", "altium", "concept_hdl" (Cadence), "none"; a list (["kicad", "altium"])
 # builds several.
 cad = "workspace"
 # The SQLite parameter database (library/datasheets.sqlite).

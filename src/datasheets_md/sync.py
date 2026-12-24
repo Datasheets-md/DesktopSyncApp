@@ -33,7 +33,7 @@ FAMILY_FILES = ("family.yaml", "ordering.csv")   # the family folder's own edita
 # a part's stored distributor listings: read-only, outside its revisions (manifest `distributors`)
 DISTRIBUTORS = "distributors.yaml"
 LIBRARY_DIR = "library"
-CAD_TOOL_NAMES = {"kicad": "KiCad", "altium": "Altium", "concept_hdl": "Allegro / Concept HDL"}
+CAD_TOOL_NAMES = {"kicad": "KiCad", "altium": "Altium", "concept_hdl": "Cadence"}
 
 
 def _quiet(*_args, **_kw):

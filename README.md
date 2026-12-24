@@ -2,7 +2,7 @@
 
 A git-like working copy of your [datasheets.md](https://datasheets.md) workspace:
 the parts' unified parameters, pin tables and CAD configuration as plain text
-files you can grep, edit and push back, plus the workspace's KiCad or Altium library.
+files you can grep, edit and push back, plus the workspace's KiCad, Altium or Cadence library.
 
 ```bash
 pip install datasheets-md             # the dsmd CLI
@@ -101,6 +101,7 @@ library/                      generated library (rebuilt on pull; `cad` in dsmd.
   datasheets.kicad_dbl, datasheets.kicad_sym,
   datasheets.pretty/, sym-lib-table, fp-lib-table      KiCad
   datasheets.SchLib, datasheets.PcbLib, datasheets.DbLib  Altium
+  cadence/                                              Cadence (beta)
 ```
 
 A family's folder name follows its members (`STM32G031x6_STMicroelectronics`
@@ -129,12 +130,22 @@ columns, and the DbLib points at the database by its full path, so rebuild
 (pull) after moving the folder. A pull downloads only the parts whose CAD
 changed (cached in `.dsmd/cache/altium/`).
 
+To use it in Cadence (beta), point the tools at `library/cadence/`:
+
+- Design Entry HDL: add `INCLUDE <path>/library/cadence/cds.lib` to the project's `cds.lib`,
+  and `datasheets.ptf` to the project's part tables. The part table has a row per part, keyed
+  by `PART_NUMBER`, with its footprint (`JEDEC_TYPE`), value, manufacturer and parameters.
+- Allegro PCB Editor: add `library/cadence/footprints` to `psmpath`, `padpath` and `steppath`
+  (Setup > User Preferences > Paths > Library). The footprints are Allegro 17.2 files with
+  their STEP models attached.
+
+The symbols are Concept HDL cells: OrCAD Capture cannot read them.
+
 Which CAD library is built: `cad = "workspace"` in `dsmd.toml` (the default)
 follows the workspace's CAD tool as set on the web, re-read on every pull, so
 switching the workspace to Altium switches everyone's next pull. Set `"kicad"`,
-`"altium"` or `"none"` to choose for this working copy only (the desktop app's
-CAD library menu), or a list (`["kicad", "altium"]`) for several. A workspace
-tool dsmd cannot build yet (Allegro / Concept HDL) builds KiCad.
+`"altium"`, `"concept_hdl"` (Cadence) or `"none"` to choose for this working copy only (the desktop app's
+CAD library menu), or a list (`["kicad", "altium"]`) for several.
 
 ## Develop
 

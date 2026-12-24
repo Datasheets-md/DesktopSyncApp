@@ -437,7 +437,7 @@ class SignInPage(GlowPage):
         for name, head, text in (("file-document-outline", "Datasheets as text",
                                   "A digitised datasheet.md beside every original PDF."),
                                  ("chip", "A CAD library that stays current",
-                                  "Symbols, footprints and 3D models for KiCad or Altium."),
+                                  "Symbols, footprints and 3D models for KiCad, Altium or Cadence."),
                                  ("swap-vertical", "Pull and push, like git",
                                   "Edit locally, then push your fixes back to the workspace.")):
             card = frame(card="true")
@@ -1394,7 +1394,8 @@ class Window(QMainWindow):
             workspace = f"Workspace setting ({named})"
         else:
             workspace = f"Workspace setting ({named}: not built yet, KiCad)"
-        items = [(workspace, "workspace"), ("KiCad", "kicad"), ("Altium", "altium"), ("None", "none")]
+        items = [(workspace, "workspace"), ("KiCad", "kicad"), ("Altium", "altium"), ("Cadence (beta)", "concept_hdl"),
+                 ("None", "none")]
         if not isinstance(cad, str):     # a list in dsmd.toml: shown, kept until another choice
             items.append((" + ".join(sync.CAD_TOOL_NAMES.get(c, c) for c in cad) + " (dsmd.toml)", cad))
         return items, cad, named
