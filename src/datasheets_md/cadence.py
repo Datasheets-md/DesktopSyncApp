@@ -26,7 +26,7 @@ _PRIMITIVE = re.compile(r"^\s*primitive\s+'([^']+)'", re.MULTILINE | re.IGNORECA
 _RESERVED = {"ALT_SYMBOLS", "BODY_NAME", "BODY_TYPE", "CLASS", "GROUP", "HAS_FIXED_SIZE", "JEDEC_TYPE", "LIBRARY",
              "LOCATION", "PACK_TYPE", "PART_NAME", "PATH", "PHYS_DES_PREFIX", "PIN_NUMBER", "POWER_GROUP",
              "POWER_PINS", "ROOM", "SEC", "SEC_TYPE", "SIZE", "SPLIT_INST", "TITLE"}
-_ASCII = str.maketrans({"µ": "u", "μ": "u", "Ω": "Ohm", "Ω": "Ohm", "°": "deg", "±": "+/-", "≤": "<=", "≥": ">=",
+_ASCII = str.maketrans({"µ": "u", "μ": "u", "Ω": "Ohm", "\u2126": "Ohm", "°": "deg", "±": "+/-", "≤": "<=", "≥": ">=",
                         "×": "x", "–": "-", "—": "-", "−": "-", "™": "", "®": "", "'": " ", "\"": " "})
 
 

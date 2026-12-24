@@ -38,6 +38,7 @@ DBLIB = f"{LIB}.DbLib"
 ALTIUM_COLUMNS = ["Library Ref", "Library Path", "Footprint Ref", "Footprint Path"]
 CAD_FORMATS = ("kicad", "altium", "concept_hdl")       # what build() can make, in build order
 _LABELS = {"altium": "Altium ", "concept_hdl": "Cadence "}
+NO_CADENCE = "this server does not export Cadence libraries; set cad in dsmd.toml to another format"
 DOWNLOADS = 8
 KEY_COLUMN = "IPN"
 CAD_PAGE = 100
@@ -126,6 +127,8 @@ def fetch_rows(client, ecad, say=print, limit=LIBRARY_PAGE):
         except ApiError as e:
             if e.status == 404:
                 return None
+            if e.status == 400 and ecad == "concept_hdl":
+                raise ApiError(NO_CADENCE, status=400) from e
             raise
         components += [{"part_number": r["part_number"], "description": r["description"],
                         "manufacturer": r["manufacturer"], "package": r["package"], "category": r["table"],
@@ -490,8 +493,7 @@ def build_cadence(client, out_dir, cache_dir, components, say=print, delta=None)
         entries = cad_entries(client, cache_dir, "concept_hdl", delta, say)
     except ApiError as e:
         if e.status == 400:
-            raise ApiError("this server does not export Cadence libraries; set cad in dsmd.toml to another format",
-                           status=400) from e
+            raise ApiError(NO_CADENCE, status=400) from e
         raise
     files, fresh = _cached_files(client, entries, (".zip", ".step", ".stp"), os.path.join(cache_dir, "concept_hdl"))
     say(f"  library/ Cadence files: {fresh} downloaded, {sum(map(len, files)) - fresh} unchanged")

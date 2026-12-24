@@ -135,3 +135,15 @@ def test_a_server_without_cadence_export_is_said(tmp_path):
     server.get = get
     with pytest.raises(ApiError, match="does not export Cadence"):
         _build(server, tmp_path)
+
+
+def test_a_server_whose_rows_know_no_cadence_is_said(tmp_path):
+    class Older(CadenceServer):
+        def get(self, path, params=None, raw=False, **_):
+            raise ApiError("ecad must be kicad or altium.", 400)
+    with pytest.raises(ApiError, match="does not export Cadence"):
+        _build(Older(), tmp_path)
+
+
+def test_both_ohm_characters_reach_the_part_table():
+    assert cadence.text_of("10 \u2126") == cadence.text_of("10 \u03a9") == "10 Ohm"
