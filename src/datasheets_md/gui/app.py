@@ -107,6 +107,10 @@ def _signed_in(server):
     return auth.Credentials(server).stored() is not None or bool(os.environ.get("DSMD_TOKEN"))
 
 
+def _host(server):
+    return server.split("://", 1)[-1]
+
+
 def _open(path_or_url):
     url = path_or_url if "://" in str(path_or_url) else QUrl.fromLocalFile(str(path_or_url))
     QDesktopServices.openUrl(QUrl(url) if isinstance(url, str) else url)
@@ -709,11 +713,46 @@ class WorkPage(QWidget):
             item.setHidden(bool(text) and text not in row["path"].lower())
 
 
-class WorkspacePopup(QFrame):
+class Foldout(QWidget):
+    """A panel over the window's content, the rest dimmed; a click beside it or Esc closes it. Part of the window
+    and not a Qt.Popup: a popup that takes the keyboard focus can be closed again as it opens."""
+
+    def __init__(self, win, panel, at, on_close):
+        super().__init__(win.centralWidget())
+        self.on_close = on_close
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        panel.setParent(self)
+        panel.adjustSize()
+        panel.move(at)
+        self.setGeometry(self.parentWidget().rect())
+        self.parentWidget().installEventFilter(self)
+        self.show()
+        self.raise_()
+
+    def closeEvent(self, event):
+        self.on_close()
+        event.accept()
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Resize:
+            self.setGeometry(watched.rect())
+        return False
+
+    def paintEvent(self, event):
+        QPainter(self).fillRect(self.rect(), QColor(0, 0, 0, 110))
+
+    def mousePressEvent(self, event):
+        self.close()
+
+    def keyPressEvent(self, event):
+        self.close() if event.key() == Qt.Key_Escape else super().keyPressEvent(event)
+
+
+class WorkspacePanel(QFrame):
     """The workspace switcher under the toolbar's first button: working copies here, then the server's."""
 
     def __init__(self, win, entries):
-        super().__init__(win, Qt.Popup)
+        super().__init__()
         self.setObjectName("Popup")
         self.setFixedWidth(340)
         self.win = win
@@ -741,13 +780,16 @@ class WorkspacePopup(QFrame):
             spacing=6, margins=(0, 10, 0, 0), parent=footer)
         box("v", self.filter, self.list, footer, spacing=6, margins=(10, 10, 10, 10), parent=self)
 
+    def mousePressEvent(self, event):
+        event.accept()                      # a click between the rows is not a click beside the panel
+
     def closing(self, slot):
-        return lambda: (self.close(), slot())
+        return lambda: (self.parentWidget().close(), slot())
 
     def pick(self, item):
         row = item.data(Qt.UserRole)
         if row:
-            self.close()
+            self.parentWidget().close()
             self.win.open_folder(row["folder"]) if row.get("folder") else self.win.do_clone(row["workspace"])
 
     def apply_filter(self):
@@ -976,10 +1018,7 @@ class Window(QMainWindow):
         folder = prefs.get("folder")
         if _signed_in(self.server):
             self.refresh_account()
-            if folder and (Path(folder) / ".dsmd").is_dir():
-                self.open_folder(folder)
-            else:
-                self.show_start()
+            self.open_folder(folder) if self.on_server(folder) else self.show_start()
         else:
             self.pages.setCurrentWidget(self.signin)
         self.update_actions()
@@ -1244,10 +1283,7 @@ class Window(QMainWindow):
             _save_prefs(server=server)
             self.refresh_account()
             folder = _prefs().get("folder")
-            if folder and (Path(folder) / ".dsmd").is_dir():
-                self.open_folder(folder)
-            else:
-                self.show_start()
+            self.open_folder(folder) if self.on_server(folder) else self.show_start()
         self.run("Sign-in", lambda say: auth.login(server, say=say), done)
 
     def do_sign_out(self):
@@ -1269,7 +1305,8 @@ class Window(QMainWindow):
         self.me, self.workspaces = None, []
         if _signed_in(server):
             self.refresh_account()
-            self.show_start() if not self.repo else None
+            if not self.repo or self.repo.state["server"] != server:
+                self.show_start()
         else:
             self.pages.setCurrentWidget(self.signin)
         self.update_actions()
@@ -1300,6 +1337,10 @@ class Window(QMainWindow):
 
     def recent(self):
         return [r for r in _prefs().get("recent", []) if (Path(r["folder"]) / ".dsmd").is_dir()]
+
+    def on_server(self, folder):
+        """Whether `folder` is a working copy of the server signed in to: another server's is not reopened."""
+        return any(r["folder"] == folder and r.get("server") == self.server for r in self.recent())
 
     def local_workspaces(self):
         return {r["workspace_id"]: r["folder"] for r in self.recent() if r.get("server") == self.server}
@@ -1342,6 +1383,9 @@ class Window(QMainWindow):
         self.work.show_tab(0)
         self.pages.setCurrentWidget(self.work)
         self.refresh()
+        if not _signed_in(entry["server"]):
+            self.alert.show_message(f"This working copy belongs to {_host(entry['server'])}; you are not signed in there.",
+                                    "notice", "Sign in there", lambda: self.set_server(entry["server"]))
 
     def do_clone(self, workspace):
         name = workspace.get("name") or str(workspace["id"])
@@ -1352,7 +1396,8 @@ class Window(QMainWindow):
         target = Path(parent) / model.slug(name)
         if target.exists() and any(target.iterdir()) and \
                 not Repo.unfinished(target, self.server, workspace["id"]):
-            if (target / ".dsmd").is_dir():
+            state = Repo.find(target).state if (target / ".dsmd").is_dir() else {}
+            if (state.get("server"), state.get("workspace_id")) == (self.server, workspace["id"]):
                 self.open_folder(target)
             else:
                 QMessageBox.information(self, APP_NAME, f"{target} already exists and is not empty. "
@@ -1370,23 +1415,27 @@ class Window(QMainWindow):
         self.run(f"Clone of {name}", lambda say: sync.clone(client, workspace["id"], str(target), say=say), done)
 
     def show_switcher(self):
+        shown = self.findChild(Foldout)
+        if shown:                           # Ctrl+T again
+            shown.close()
+            return
         if not self.repo and not self.recent():
             self.show_start()
             return
         current = str(self.repo.root) if self.repo else None
-        local = [{"name": r["name"], "sub": r["folder"], "folder": r["folder"], "icon": "database-outline",
+        local = [{"name": r["name"], "folder": r["folder"], "icon": "database-outline",
+                  "sub": r["folder"] if r.get("server") == self.server else f"{_host(r.get('server') or '?')} · {r['folder']}",
                   "current": r["folder"] == current} for r in self.recent()]
         here = self.local_workspaces()
         remote = [{"name": w.get("name") or str(w["id"]), "sub": "Not on this computer", "workspace": w,
                    "icon": "cloud-outline"} for w in self.workspaces if w["id"] not in here]
-        popup = WorkspacePopup(self, [("On this computer", local), ("On datasheets.md", remote)])
-        self.work.workspace.set_open(True)
-        popup.destroyed.connect(lambda: self.work.workspace.set_open(False))
-        popup.setAttribute(Qt.WA_DeleteOnClose)
-        anchor = self.work.workspace if self.pages.currentWidget() is self.work else self
-        popup.move(anchor.mapToGlobal(QPoint(8, anchor.height() + 6 if anchor is self.work.workspace else 80)))
-        popup.show()
-        popup.filter.setFocus()
+        panel = WorkspacePanel(self, [("On this computer", local), (f"On {_host(self.server)}", remote)])
+        button = self.work.workspace
+        at = button.mapTo(self.centralWidget(), QPoint(8, button.height() + 6)) \
+            if self.pages.currentWidget() is self.work else QPoint(8, 46)
+        Foldout(self, panel, at, lambda: button.set_open(False))
+        button.set_open(True)
+        panel.filter.setFocus()
 
     # ----- CAD library choice ----------------------------------------------------------------------
 

@@ -108,3 +108,54 @@ def test_the_toolbar_text_fits_and_the_tabs_are_equal_halves(window, repo):
 
 def test_icons_read_the_css_colour_tokens():
     assert gui.theme.colour(gui.C["secondary"]).getRgb() == (255, 255, 255, 153)
+
+
+def test_a_click_on_the_workspace_opens_the_switcher_and_it_stays(window, repo):
+    from PySide6.QtTest import QTest
+    window.open_folder(repo.root)
+    window.workspaces = [{"id": 200, "name": "Production"}]
+    window.show()
+    QTest.qWait(200)                                # the window active, as when somebody clicks
+    button = window.work.workspace
+    QTest.mouseClick(button, gui.Qt.LeftButton, pos=button.value.geometry().center())
+    QTest.qWait(200)
+    foldout = window.findChild(gui.Foldout)
+    assert foldout and foldout.isVisible() and foldout.findChild(gui.WorkspacePanel).isVisible()
+    QTest.mouseClick(foldout, gui.Qt.LeftButton, pos=foldout.rect().bottomRight() - gui.QPoint(20, 20))
+    QTest.qWait(50)
+    assert window.findChild(gui.Foldout) is None
+    window.show_switcher()
+    QTest.keyClick(window.findChild(gui.WorkspacePanel).filter, gui.Qt.Key_Escape)
+    QTest.qWait(50)
+    assert window.findChild(gui.Foldout) is None
+
+
+def test_picking_a_workspace_that_is_not_here_clones_it(window, repo, monkeypatch):
+    from PySide6.QtTest import QTest
+    window.open_folder(repo.root)
+    window.workspaces = [{"id": 200, "name": "Production"}]
+    window.show()
+    picked = []
+    monkeypatch.setattr(window, "do_clone", picked.append)
+    window.show_switcher()
+    rows = window.findChild(gui.WorkspacePanel).list
+    QTest.mouseClick(rows.viewport(), gui.Qt.LeftButton,
+                     pos=rows.visualItemRect(rows.item(rows.count() - 1)).center())
+    assert picked == [{"id": 200, "name": "Production"}]
+
+
+def test_changing_the_server_leaves_the_other_servers_working_copy(window, repo):
+    window.open_folder(repo.root)
+    window.set_server("https://prod.test")
+    assert window.pages.currentWidget() is window.start
+    assert not window.on_server(str(repo.root))     # so a sign-in or a restart does not reopen it
+    window.set_server(repo.state["server"])
+    assert window.on_server(str(repo.root))
+
+
+def test_a_working_copy_of_a_server_not_signed_in_to_says_so(window, repo, monkeypatch):
+    monkeypatch.setattr(gui, "_signed_in", lambda server: False)
+    window.open_folder(repo.root)
+    assert "not signed in there" in window.alert.text.text()
+    window.alert.slot()
+    assert window.server == repo.state["server"] and window.pages.currentWidget() is window.signin
