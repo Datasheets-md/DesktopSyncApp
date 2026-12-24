@@ -28,7 +28,8 @@ def test_the_choice_is_written_and_read_back(repo, cad):
 @pytest.mark.parametrize("cad, tool, formats", [
     ("workspace", "altium", ["altium"]),
     ("workspace", "kicad", ["kicad"]),
-    ("workspace", "concept_hdl", ["kicad"]),       # not built yet
+    ("workspace", "concept_hdl", ["concept_hdl"]),
+    ("workspace", "xpedition", ["kicad"]),         # not built
     ("workspace", None, ["kicad"]),
     ("none", "altium", []),
     (["altium", "kicad"], None, ["kicad", "altium"]),

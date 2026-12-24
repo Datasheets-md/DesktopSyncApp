@@ -1,4 +1,4 @@
-"""library/: the workspace's KiCad and Altium libraries, regenerated on pull (Spec 27a 3.7).
+"""library/: the workspace's KiCad, Altium and Cadence libraries, regenerated on pull (Spec 27a 3.7).
 
 A port of dBsync 1.4.0's run_sync without the document mirrors: one SQLite
 database (a table per category), the KiCad database-library descriptor that
@@ -10,7 +10,8 @@ Everything here is generated.
 
 The Altium library is `datasheets.SchLib` + `datasheets.PcbLib`, joined (`altium.py`)
 from each part's own files, which `cad-library/files?ecad=altium` links. They are kept in
-a cache by realization, so a pull downloads only the parts whose CAD changed.
+a cache by realization, so a pull downloads only the parts whose CAD changed. The Cadence
+library (`cadence.py`) is built the same way, in library/cadence/.
 """
 import hashlib
 import json
@@ -24,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import yaml
 
-from . import altium
+from . import altium, cadence
 from .http import ApiError
 
 LIB = "datasheets"
@@ -35,7 +36,8 @@ ALTIUM_FILES = (f"{LIB}.SchLib", f"{LIB}.PcbLib")
 DBLIB = f"{LIB}.DbLib"
 # Altium's own link columns, filled when the Altium library is built (KiCad keeps Symbols/Footprints).
 ALTIUM_COLUMNS = ["Library Ref", "Library Path", "Footprint Ref", "Footprint Path"]
-CAD_FORMATS = ("kicad", "altium")       # what build() can make, in build order
+CAD_FORMATS = ("kicad", "altium", "concept_hdl")       # what build() can make, in build order
+_LABELS = {"altium": "Altium ", "concept_hdl": "Cadence "}
 DOWNLOADS = 8
 KEY_COLUMN = "IPN"
 CAD_PAGE = 100
@@ -80,7 +82,7 @@ def _cad_pages(client, say, ecad, extra):
         payload = client.get("/workspace/cad-library/files/", params=params, retry_timeouts=False) or {}
         parts += payload.get("parts") or []
         if "total_count" in payload:
-            say(f"  library/ {'Altium ' if ecad == 'altium' else ''}CAD {len(parts)}/{payload['total_count']}")
+            say(f"  library/ {_LABELS.get(ecad, '')}CAD {len(parts)}/{payload['total_count']}")
         if not payload.get("has_next"):
             return parts
         page += 1
@@ -163,7 +165,7 @@ def cad_entries(client, cache_dir, ecad, delta=None, say=print):
         changed = set(delta["changed"])
         gone = set(delta.get("gone") or ()) | changed     # a changed part the export no longer lists is gone too
         fresh = fetch_cad(client, say, ecad, uuids=changed) if changed else []
-        say(f"  library/ {'Altium ' if ecad == 'altium' else ''}CAD: {len(fresh)} changed, "
+        say(f"  library/ {_LABELS.get(ecad, '')}CAD: {len(fresh)} changed, "
             f"{len(entries.keys() - gone)} unchanged")
     os.makedirs(folder, exist_ok=True)
     for uuid in gone:
@@ -476,6 +478,53 @@ def _altium_files(client, parts, cache_dir, say):
     return out
 
 
+def _remove_cadence(out_dir):
+    shutil.rmtree(os.path.join(out_dir, cadence.FOLDER), ignore_errors=True)
+
+
+def build_cadence(client, out_dir, cache_dir, components, say=print, delta=None):
+    """library/cadence/ (`cadence.assemble`). Only files whose content changed are written, so a
+    pull leaves alone what Allegro has open. Returns ({relpath: sha256}, symbols, footprints);
+    the cells' many files are not in the hashes."""
+    try:
+        entries = cad_entries(client, cache_dir, "concept_hdl", delta, say)
+    except ApiError as e:
+        if e.status == 400:
+            raise ApiError("this server does not export Cadence libraries; set cad in dsmd.toml to another format",
+                           status=400) from e
+        raise
+    files, fresh = _cached_files(client, entries, (".zip", ".step", ".stp"), os.path.join(cache_dir, "concept_hdl"))
+    say(f"  library/ Cadence files: {fresh} downloaded, {sum(map(len, files)) - fresh} unchanged")
+    rows = {c["part_number"]: {"VALUE": c.get("value") or c["part_number"], "DESCRIPTION": c["description"],
+                               "MANUFACTURER": c["manufacturer"], "PACKAGE": c["package"], "CATEGORY": c["category"],
+                               **{p["key"]: p["value"] for p in c["parameters"]}} for c in components}
+    wanted, symbols, footprints, notes = cadence.assemble(entries, files, rows)
+    for note in notes:
+        say(f"  library/ {note}")
+    folder, hashes = os.path.join(out_dir, cadence.FOLDER), {}
+    for path, data in wanted.items():
+        target = os.path.join(folder, *path.split("/"))
+        try:
+            with open(target, "rb") as fh:
+                same = fh.read() == data
+        except OSError:
+            same = False
+        if not same:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "wb") as fh:
+                fh.write(data)
+        if not path.startswith(f"{cadence.LIB}/"):
+            hashes[f"{cadence.FOLDER}/{path}"] = hashlib.sha256(data).hexdigest()
+    for base, _, names in os.walk(folder, topdown=False):
+        for name in names:
+            path = os.path.join(base, name)
+            if os.path.relpath(path, folder).replace(os.sep, "/") not in wanted:
+                os.remove(path)
+        if not os.listdir(base):
+            os.rmdir(base)
+    return hashes, symbols, footprints
+
+
 def _remove_altium(out_dir):
     for name in (*ALTIUM_FILES, DBLIB):
         if os.path.exists(os.path.join(out_dir, name)):
@@ -528,21 +577,24 @@ def build(client, out_dir, *, components=(), formats=("kicad",), sqlite=True, ca
     only the changed parts' CAD. Returns {"files": {relpath: sha256}, "components", "tables",
     "symbols", "footprints"} -- the hashes of the outputs, so `status` can tell when one was
     edited by hand."""
-    kicad, altium = "kicad" in formats, "altium" in formats
+    kicad, altium, allegro = "kicad" in formats, "altium" in formats, "concept_hdl" in formats
     cache_dir = cache_dir or os.path.join(out_dir, ".cad-cache")
-    for name, wanted in (("kicad", kicad), ("altium", altium)):
+    for name, wanted in (("kicad", kicad), ("altium", altium), ("concept_hdl", allegro)):
         if not wanted:              # entries not kept up to date while a format is off
             shutil.rmtree(os.path.join(cache_dir, "entries", name), ignore_errors=True)
     if not kicad:
         _remove_kicad(out_dir)
     if not altium:
         _remove_altium(out_dir)
-    if not (kicad or altium or sqlite):
+    if not allegro:
+        _remove_cadence(out_dir)
+    if not (kicad or altium or allegro or sqlite):
         return {"files": {}, "components": 0, "tables": 0, "symbols": 0, "footprints": 0}
     os.makedirs(out_dir, exist_ok=True)
     say("Building library/...")
     # the server's rows under the CAD mapping; the pulled part files on a server without them
-    fetched = fetch_rows(client, "kicad" if kicad or not altium else "altium", say)
+    main = "kicad" if kicad or not (altium or allegro) else "altium" if altium else "concept_hdl"
+    fetched = fetch_rows(client, main, say)
     components, mapping = fetched if fetched is not None else (list(components), None)
     alt_components, alt_mapping, alt_sqlite = components, mapping, SQLITE
     if fetched is not None and kicad and altium:
@@ -595,6 +647,12 @@ def build(client, out_dir, *, components=(), formats=("kicad",), sqlite=True, ca
             hashes[name] = _write(os.path.join(out_dir, name), text)
     if altium:
         symbols, footprints = symbols or altium_symbols, footprints or altium_footprints
+    if allegro:
+        own = fetch_rows(client, "concept_hdl", say) if fetched is not None and main != "concept_hdl" else None
+        written, cells, drawings = build_cadence(client, out_dir, cache_dir, own[0] if own else components, say, delta)
+        hashes.update(written)
+        say(f"library/ Cadence: {cells} symbols, {drawings} footprints, {cadence.PTF}")
+        symbols, footprints = symbols or cells, footprints or drawings
     say(f"library/: {len(components)} parts in {len(tables)} tables, {symbols} symbols, {footprints} footprints")
     return {"files": hashes, "components": len(components), "tables": len(tables),
             "symbols": symbols, "footprints": footprints}
