@@ -12,7 +12,7 @@ pip install datasheets-md-gui         # CLI + the datasheets.md Desktop app (add
 On Windows, without Python: download `dsmd-setup-<version>.exe`, or in PowerShell
 
 ```powershell
-irm https://raw.githubusercontent.com/Datasheets-md/DesktopSyncApp/main/packaging/windows/install.ps1 | iex
+irm https://raw.githubusercontent.com/Datasheets-md/datasheets.md-Desktop-and-CLI/main/packaging/windows/install.ps1 | iex
 ```
 
 Both install the desktop app and the CLI for your user with a private uv and

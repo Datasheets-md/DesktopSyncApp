@@ -15,7 +15,7 @@ it is missing, which Windows asks permission for; under `irm | iex` it is only c
 Other dsmd installs (pip, pipx, uv tool) are listed first and removed when you agree,
 so only one `dsmd` is left on the PATH.
 
-  irm https://raw.githubusercontent.com/Datasheets-md/DesktopSyncApp/main/packaging/windows/install.ps1 | iex
+  irm https://raw.githubusercontent.com/Datasheets-md/datasheets.md-Desktop-and-CLI/main/packaging/windows/install.ps1 | iex
 
 With options: & ([scriptblock]::Create((irm <url>))) -Yes
 #>
@@ -40,7 +40,7 @@ $Packages = @('datasheets-md-gui', 'datasheets-md')
 $Package = 'datasheets-md-gui'      # the desktop app; it brings the command line too
 $Shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'datasheets.md Desktop.lnk'
 $Icon = Join-Path $DsmdDir 'dbsync.ico'
-$IconUrl = 'https://raw.githubusercontent.com/Datasheets-md/DesktopSyncApp/main/icon.ico'
+$IconUrl = 'https://raw.githubusercontent.com/Datasheets-md/datasheets.md-Desktop-and-CLI/main/icon.ico'
 $OdbcName = 'SQLite3 ODBC Driver'      # the driver datasheets.kicad_dbl names (datasheets_md/library.py)
 $OdbcDir = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'odbc' }
 # The computer's architecture, also from a 32-bit PowerShell
