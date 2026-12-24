@@ -458,6 +458,38 @@ class SignInPage(GlowPage):
         self.sign_in.setEnabled(not waiting)
 
 
+def cad_choices(cad, tool):
+    """[(text, value)] of the CAD library setting `cad`; "Workspace setting" names what the workspace's `tool` builds."""
+    named = sync.CAD_TOOL_NAMES.get(tool, tool)
+    if not tool:
+        workspace = "Workspace setting"
+    elif tool in library.CAD_FORMATS:
+        workspace = f"Workspace setting ({named})"
+    else:
+        workspace = f"Workspace setting ({named}: not built yet, KiCad)"
+    items = [(workspace, "workspace"), ("KiCad", "kicad"), ("Altium", "altium"), ("Cadence (beta)", "concept_hdl"),
+             ("None", "none")]
+    if not isinstance(cad, str):     # a list in dsmd.toml: shown, kept until another choice
+        items.append((" + ".join(sync.CAD_TOOL_NAMES.get(c, c) for c in cad) + " (dsmd.toml)", cad))
+    return items
+
+
+def pick_cad(parent, items, cad, note, at):
+    """The menu of the CAD library choices at `at`; the value picked, None for the same one or none."""
+    menu = QMenu(parent)
+    group = QActionGroup(menu)
+    for text, value in items:
+        action = menu.addAction(text)
+        action.setCheckable(True)
+        action.setChecked(value == cad)
+        action.setData(value)
+        group.addAction(action)
+    menu.addSeparator()
+    menu.addAction(note).setEnabled(False)
+    chosen = menu.exec(at)
+    return chosen.data() if chosen and chosen.data() is not None and chosen.data() != cad else None
+
+
 class StartPage(GlowPage):
     """Let's get started: the workspaces on the server, and how to get one onto this computer."""
 
@@ -491,6 +523,11 @@ class StartPage(GlowPage):
         self.empty = label("", "muted", wrap=True)
         left = box("v", box("h", self.filter, refresh, spacing=10), 8, eyebrow("Your workspaces"), self.list,
                    self.empty, spacing=8)
+        self.cad = None                         # the format chosen here for a clone; None: the workspace setting
+        self.cad_button = button("", "action", self.choose_cad, "chip", C["azure"], 20)
+        tail = glyph_label("chevron-down", C["secondary"], 16)
+        passive(tail)
+        box("h", None, tail, margins=(0, 0, 16, 0), parent=self.cad_button)
         self.primary = button("", "action", self.do_primary, "download-outline", "#ffffff", 20)
         self.primary.setProperty("primary", True)
         create = button("Create a new workspace on datasheets.md...", "action", win.do_create_workspace,
@@ -504,7 +541,7 @@ class StartPage(GlowPage):
             parent=tip)
         right = QWidget()
         right.setFixedWidth(420)
-        box("v", self.primary, create, local, None, tip, spacing=12, parent=right)
+        box("v", eyebrow("CAD library format"), self.cad_button, self.primary, 12, create, local, None, tip, spacing=12, parent=right)
         outer = box("v", header, 24, spacing=0, margins=(56, 40, 56, 32), parent=self)
         outer.addLayout(box("h", left, 40, right, spacing=0), 1)
 
@@ -541,6 +578,9 @@ class StartPage(GlowPage):
 
     def update_actions(self):
         w = self.selected()
+        items, cad = self.cad_setting()
+        self.cad_button.setText(next(text for text, value in items if value == cad))
+        self.cad_button.setEnabled(w is not None)
         self.primary.setEnabled(w is not None)
         if not w:
             self.primary.setText("Clone a workspace to this computer...")
@@ -550,12 +590,33 @@ class StartPage(GlowPage):
             self.primary.setText(f"Clone {w.get('name')} to this computer...")
         self.back.setVisible(self.win.repo is not None)
 
+    def cad_setting(self):
+        """(choices, value) for the selected workspace: its working copy's own setting when it has one here."""
+        w = self.selected() or {}
+        cad = Repo.find(w["local"]).config()["cad"] if w.get("local") else self.cad or "workspace"
+        return cad_choices(cad, w.get("cad_tool")), cad
+
+    def choose_cad(self):
+        w, (items, cad) = self.selected(), self.cad_setting()
+        note = "The next pull builds library/ for the choice." if w["local"] else "The clone builds library/ for the choice."
+        chosen = pick_cad(self, items, cad, note, self.cad_button.mapToGlobal(QPoint(0, self.cad_button.height() + 4)))
+        if chosen is not None:
+            self.set_cad(chosen)
+
+    def set_cad(self, cad):
+        w = self.selected()
+        if w["local"]:
+            Repo.find(w["local"]).set_config(cad=cad)
+        else:
+            self.cad = cad
+        self.update_actions()
+
     def do_primary(self):
         w = self.selected()
         if w and w["local"]:
             self.win.open_folder(w["local"])
         elif w:
-            self.win.do_clone(w)
+            self.win.do_clone(w, self.cad)
 
 
 class WorkPage(QWidget):
@@ -1387,7 +1448,7 @@ class Window(QMainWindow):
             self.alert.show_message(f"This working copy belongs to {_host(entry['server'])}; you are not signed in there.",
                                     "notice", "Sign in there", lambda: self.set_server(entry["server"]))
 
-    def do_clone(self, workspace):
+    def do_clone(self, workspace, cad=None):
         name = workspace.get("name") or str(workspace["id"])
         parent = QFileDialog.getExistingDirectory(self, f"Where should {name} go?",
                                                   _prefs().get("parent") or str(Path.home() / "Documents"))
@@ -1412,7 +1473,8 @@ class Window(QMainWindow):
                 self.say(f"warning {result['library_error']}")
             self.note_pull(target)
             self.open_folder(target)
-        self.run(f"Clone of {name}", lambda say: sync.clone(client, workspace["id"], str(target), say=say), done)
+        self.run(f"Clone of {name}", lambda say: sync.clone(client, workspace["id"], str(target), say=say, cad=cad),
+                 done)
 
     def show_switcher(self):
         shown = self.findChild(Foldout)
@@ -1440,20 +1502,8 @@ class Window(QMainWindow):
     # ----- CAD library choice ----------------------------------------------------------------------
 
     def cad_items(self):
-        """The CAD library choices; "Workspace setting" names what the workspace's tool builds."""
         cad, tool = self.repo.config()["cad"], self.repo.state.get("workspace_cad_tool")
-        named = sync.CAD_TOOL_NAMES.get(tool, tool)
-        if not tool:
-            workspace = "Workspace setting"
-        elif tool in library.CAD_FORMATS:
-            workspace = f"Workspace setting ({named})"
-        else:
-            workspace = f"Workspace setting ({named}: not built yet, KiCad)"
-        items = [(workspace, "workspace"), ("KiCad", "kicad"), ("Altium", "altium"), ("Cadence (beta)", "concept_hdl"),
-                 ("None", "none")]
-        if not isinstance(cad, str):     # a list in dsmd.toml: shown, kept until another choice
-            items.append((" + ".join(sync.CAD_TOOL_NAMES.get(c, c) for c in cad) + " (dsmd.toml)", cad))
-        return items, cad, named
+        return cad_choices(cad, tool), cad, sync.CAD_TOOL_NAMES.get(tool, tool)
 
     def show_cad(self):
         items, cad, named = self.cad_items()
@@ -1468,21 +1518,12 @@ class Window(QMainWindow):
         if not self.repo:
             return
         items, cad, _ = self.cad_items()
-        menu = QMenu(self)
-        group = QActionGroup(menu)
-        for text, value in items:
-            action = menu.addAction(text)
-            action.setCheckable(True)
-            action.setChecked(value == cad)
-            action.setData(value)
-            group.addAction(action)
-        menu.addSeparator()
-        menu.addAction("The next pull builds library/ for the choice.").setEnabled(False)
         self.work.cad.set_open(True)
-        chosen = menu.exec(self.work.cad.mapToGlobal(QPoint(8, self.work.cad.height() + 6)))
+        chosen = pick_cad(self, items, cad, "The next pull builds library/ for the choice.",
+                          self.work.cad.mapToGlobal(QPoint(8, self.work.cad.height() + 6)))
         self.work.cad.set_open(False)
-        if chosen and chosen.data() is not None and chosen.data() != cad:
-            self.repo.set_config(cad=chosen.data())
+        if chosen is not None:
+            self.repo.set_config(cad=chosen)
             self.show_cad()
 
     # ----- status ----------------------------------------------------------------------------------

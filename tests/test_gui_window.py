@@ -159,3 +159,24 @@ def test_a_working_copy_of_a_server_not_signed_in_to_says_so(window, repo, monke
     assert "not signed in there" in window.alert.text.text()
     window.alert.slot()
     assert window.server == repo.state["server"] and window.pages.currentWidget() is window.signin
+
+
+def test_get_started_clones_with_the_library_format_chosen_there(window, repo, monkeypatch):
+    start, cloned = window.start, []
+    monkeypatch.setattr(window, "do_clone", lambda workspace, cad=None: cloned.append((workspace["id"], cad)))
+    start.show_workspaces([{"id": 200, "name": "Production", "cad_tool": "altium"}], {})
+    assert start.cad_button.text() == "Workspace setting (Altium)"
+    start.do_primary()
+    start.set_cad("kicad")
+    assert start.cad_button.text() == "KiCad"
+    start.do_primary()
+    assert cloned == [(200, None), (200, "kicad")]
+
+
+def test_get_started_shows_and_sets_the_format_of_a_working_copy_here(window, repo):
+    start = window.start
+    repo.set_config(cad="none")
+    start.show_workspaces([{"id": 7, "name": "Test"}], {7: str(repo.root)})
+    assert start.cad_button.text() == "None"
+    start.set_cad("altium")
+    assert repo.config()["cad"] == "altium" and start.cad is None

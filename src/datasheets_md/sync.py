@@ -227,8 +227,8 @@ def _cad_tool(client, workspace):
         return None
 
 
-def clone(client, workspace_ident, directory, parts=None, say=_quiet):
-    """Files reach the disk as they arrive and the state records them, so a clone
+def clone(client, workspace_ident, directory, parts=None, say=_quiet, cad=None):
+    """`cad`: the CAD library to build, kept in dsmd.toml (None leaves what it says). Files reach the disk as they arrive and the state records them, so a clone
     that stops keeps its work: the same call on the same folder continues it. The
     cursor is set only at the end, and the working copy refuses fetch and push
     until then. A failed library step leaves a finished clone (`library_error`)."""
@@ -243,6 +243,8 @@ def clone(client, workspace_ident, directory, parts=None, say=_quiet):
         say(f"Continuing the clone in {repo.root}")
     else:
         repo = Repo.create(directory, client.server, {**workspace, "cad_tool": tool})
+    if cad is not None:
+        repo.set_config(cad=cad)
     with repo.lock():
         repo.state.update(renderer=manifest["renderer"], sparse=parts or None, incomplete=True)
         repo.save()

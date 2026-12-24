@@ -215,3 +215,11 @@ def test_a_504_is_retried_only_when_the_call_allows_it(monkeypatch, kw, calls):
     with pytest.raises(ApiError) as err:
         Client("https://x", Token(), session=session).get("/y", **kw)
     assert err.value.status == 504 and session.calls == calls
+
+
+def test_a_clone_keeps_the_cad_library_it_was_asked_for(server, tmp_path):
+    from datasheets_md import sync
+    from datasheets_md.repo import Repo
+    sync.clone(server, "7", tmp_path / "chosen", cad="none")
+    assert Repo.find(tmp_path / "chosen").config()["cad"] == "none"
+    assert not (tmp_path / "chosen" / "library" / "datasheets.kicad_sym").exists()
