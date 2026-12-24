@@ -346,9 +346,9 @@ def dblib_document(tables, sqlite_path):
         lines += [f"[Table{n}]", "SchemaName=", f"TableName={table}", "Enabled=True", "UserWhere=0",
                   f"UserWhereText=[{KEY_COLUMN}] = '{{{KEY_COLUMN}}}'"]
     # (column, Altium parameter, visible on add); [..] names are Altium's own component fields
-    common = [(KEY_COLUMN, KEY_COLUMN, False), ("Value", "Comment", True), ("Description", "[Description]", False),
+    common = [(KEY_COLUMN, KEY_COLUMN, False), ("Description", "[Description]", False),
               *[(c, f"[{c}]", False) for c in ALTIUM_COLUMNS],
-              *[(c, c, on_add) for c, on_add, _, _ in _COMMON_FIELDS if c != "Value"],
+              *[(c, c, on_add) for c, on_add, _, _ in _COMMON_FIELDS],
               *[(c, c, False) for c in ALTIUM_LINK_COLUMNS]]
     n = 0
     for table, columns in tables.items():

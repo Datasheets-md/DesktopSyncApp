@@ -161,6 +161,9 @@ def test_the_database_names_each_parts_symbol_and_footprint_and_altium_gets_a_db
     assert "UserWhereText=[IPN] = '{IPN}'" in dblib
     assert ("FieldName=Diodes.Footprint Ref|TableNameOnly=Diodes|FieldNameOnly=Footprint Ref|FieldType=1"
             "|ParameterName=[Footprint Ref]|") in dblib
+    assert ("FieldName=Diodes.Value|TableNameOnly=Diodes|FieldNameOnly=Value|FieldType=1"
+            "|ParameterName=Value|VisibleOnAdd=True|") in dblib
+    assert "ParameterName=Comment|" not in dblib
 
     library.build(type("C", (), {"get": lambda *a, **k: {"parts": [], "has_next": False}})(), str(out),
                   formats=(), sqlite=True, say=lambda _: None)
