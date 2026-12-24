@@ -36,6 +36,8 @@ ALTIUM_FILES = (f"{LIB}.SchLib", f"{LIB}.PcbLib")
 DBLIB = f"{LIB}.DbLib"
 # Altium's own link columns, filled when the Altium library is built (KiCad keeps Symbols/Footprints).
 ALTIUM_COLUMNS = ["Library Ref", "Library Path", "Footprint Ref", "Footprint Path"]
+# The pair Altium lists under a component's Links.
+ALTIUM_LINK_COLUMNS = ["ComponentLink1Description", "ComponentLink1URL"]
 CAD_FORMATS = ("kicad", "altium", "concept_hdl")       # what build() can make, in build order
 _LABELS = {"altium": "Altium ", "concept_hdl": "Cadence "}
 NO_CADENCE = "this server does not export Cadence libraries; set cad in dsmd.toml to another format"
@@ -132,7 +134,7 @@ def fetch_rows(client, ecad, say=print, limit=LIBRARY_PAGE):
             raise
         components += [{"part_number": r["part_number"], "description": r["description"],
                         "manufacturer": r["manufacturer"], "package": r["package"], "category": r["table"],
-                        "value": r["value"], "parameters": [{"key": k, "value": v} for k, v in r["values"].items()]}
+                        "value": r["value"], "datasheet": r.get("datasheet"), "parameters": [{"key": k, "value": v} for k, v in r["values"].items()]}
                        for r in payload["parts"]]
         say(f"  library/ rows {len(components)}")
         if not payload.get("has_next"):
@@ -235,7 +237,9 @@ def _row(comp, columns, delivered):
            "Description": comp["description"],
            "Symbols": refs.get("symbol") or "", "Footprints": refs.get("footprint") or "",
            "Manufacturer": comp["manufacturer"], "MPN": comp["part_number"], "Package": comp["package"],
-           "Category": comp["category"]}
+           "Category": comp["category"], "Datasheet": comp.get("datasheet") or ""}
+    if row["Datasheet"]:
+        row.update(zip(ALTIUM_LINK_COLUMNS, ("Datasheet", row["Datasheet"])))
     if refs.get("altium_symbol"):
         row.update({"Library Ref": refs["altium_symbol"], "Library Path": ALTIUM_FILES[0]})
     if refs.get("altium_footprint"):
@@ -269,7 +273,7 @@ def write_sqlite(path, components, columns, delivered, altium=False):
         cur = conn.cursor()
         for table, rows in sorted(tables.items()):
             out[table] = [c for c in columns if any(row.get(c) for row in rows)]
-            all_columns = _dedup(STANDARD_COLUMNS + (ALTIUM_COLUMNS if altium else []) + out[table])
+            all_columns = _dedup(STANDARD_COLUMNS + (ALTIUM_COLUMNS + ALTIUM_LINK_COLUMNS if altium else []) + out[table])
             definition = ", ".join(f'"{c}" TEXT' for c in all_columns)
             placeholders = ", ".join("?" for _ in all_columns)
             names = ", ".join(f'"{c}"' for c in all_columns)
@@ -344,7 +348,8 @@ def dblib_document(tables, sqlite_path):
     # (column, Altium parameter, visible on add); [..] names are Altium's own component fields
     common = [(KEY_COLUMN, KEY_COLUMN, False), ("Value", "Comment", True), ("Description", "[Description]", False),
               *[(c, f"[{c}]", False) for c in ALTIUM_COLUMNS],
-              *[(c, c, on_add) for c, on_add, _, _ in _COMMON_FIELDS if c != "Value"]]
+              *[(c, c, on_add) for c, on_add, _, _ in _COMMON_FIELDS if c != "Value"],
+              *[(c, c, False) for c in ALTIUM_LINK_COLUMNS]]
     n = 0
     for table, columns in tables.items():
         for column, parameter, on_add in common + [(c, c.replace("_", " "), False) for c in columns]:

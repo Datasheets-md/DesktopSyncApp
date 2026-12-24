@@ -170,3 +170,24 @@ def test_altium_gets_its_own_database_only_under_another_mapping(tmp_path):
     library.build(MappedServer(altium_mapping=2), str(out), formats=("kicad", "altium"), say=lambda _: None)
     conn = sqlite3.connect(out / library.ALTIUM_SQLITE)
     assert [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")] == ["Passives"]
+
+
+def test_a_parts_datasheet_is_its_link_in_altium_and_a_field_in_kicad(tmp_path):
+    url = "https://datasheets.md/part/u1"
+
+    def rows(client, *_args, **_kw):
+        part = {"description": "", "manufacturer": "", "package": "", "table": "Resistors", "value": "", "values": {}}
+        return {"mapping": None, "has_next": False,
+                "parts": [{**part, "part_number": "R1", "datasheet": url}, {**part, "part_number": "R2"}]}
+    components, _ = library.fetch_rows(type("C", (), {"get": rows})(), "altium", say=lambda _: None)
+    path = tmp_path / library.SQLITE
+    tables = library.write_sqlite(str(path), components, [], {}, altium=True)
+    found = sqlite3.connect(path).execute(
+        'SELECT IPN, Datasheet, ComponentLink1Description, ComponentLink1URL FROM Resistors ORDER BY IPN').fetchall()
+    assert found == [("R1", url, "Datasheet", url), ("R2", "", "", "")]
+    dblib = library.dblib_document(tables, str(path))
+    for name in ("ComponentLink1Description", "ComponentLink1URL"):
+        assert f"FieldName=Resistors.{name}|" in dblib and f"|ParameterName={name}|" in dblib
+    library.write_sqlite(str(path), components, [], {})
+    columns = [row[1] for row in sqlite3.connect(path).execute('PRAGMA table_info("Resistors")')]
+    assert "Datasheet" in columns and "ComponentLink1URL" not in columns
