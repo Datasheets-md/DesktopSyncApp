@@ -273,7 +273,7 @@ class Banner(QFrame):
         self.text = Elided("", mode=Qt.ElideRight)       # one line, whatever it says: never pushes the page down
         self.action = button("", slot=lambda: self.slot and self.slot())
         self.slot = None
-        close = button("", "icon", self.hide, "close", C["secondary"])
+        close = button("", "close", self.hide, "close", C["variant"])
         close.setToolTip("Dismiss")
         row = box("h", spacing=10, margins=(16, 4, 10, 4), parent=self)
         row.addWidget(self.text, 1)
@@ -306,13 +306,13 @@ class Segment(QPushButton):
         self.value.setMinimumHeight(17)             # room for descenders below a 12 px line
         lead = glyph_label(icon_name)
         row = box("h", lead, spacing=10, margins=(12, 0, 10, 0), parent=self)
-        row.addLayout(box("v", self.caption, self.value, self.sub, spacing=1), 1)
+        row.addLayout(box("v", None, self.caption, self.value, self.sub, None, spacing=1), 1)
         passive(lead, self.caption, self.value, self.sub)
         if chevron:
             tail = glyph_label("chevron-down", C["secondary"], 14)
             row.addWidget(tail)
             passive(tail)
-        self.setMinimumHeight(50)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)    # the toolbar's full height
 
     def show_text(self, caption, value, sub=""):
         self.caption.setText(caption.upper())
@@ -576,18 +576,24 @@ class WorkPage(QWidget):
         # sidebar: tabs
         self.tab_changes = button("", "tab")
         self.tab_history = button("History", "tab")
+        self.tab_history.setObjectName("History")
         self.tab_label, self.count = label("Changes"), label("0", "count")
         self.tab_label.setStyleSheet("font-family: 'Space Grotesk'; font-size: 12px; font-weight: 600;")
+        self.count.setFixedHeight(15)
         passive(self.tab_label, self.count)
-        box("h", None, self.tab_label, self.count, None, spacing=6, parent=self.tab_changes)
+        box("h", None, self.tab_label, self.count, None, spacing=6, margins=(0, 0, 0, 2),
+            parent=self.tab_changes)            # the text sits above the 2 px underline, like History's
         tabs_group = QButtonGroup(self)
         for i, tab in enumerate((self.tab_changes, self.tab_history)):
             tab.setCheckable(True)
+            tab.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)       # two equal halves
             tabs_group.addButton(tab, i)
         self.tab_changes.setChecked(True)
         tabs_group.idClicked.connect(self.show_tab)
         tabs = frame("Tabs")
-        box("h", self.tab_changes, self.tab_history, spacing=0, margins=(3, 3, 3, 3), parent=tabs)
+        halves = box("h", spacing=0, parent=tabs)
+        halves.addWidget(self.tab_changes, 1)
+        halves.addWidget(self.tab_history, 1)
 
         # sidebar: changes
         self.filter = QLineEdit(placeholderText="Filter changed files")
@@ -627,7 +633,7 @@ class WorkPage(QWidget):
         self.side.addWidget(history_panel)
         sidebar = frame("Sidebar")
         sidebar.setFixedWidth(250)
-        box("v", box("v", tabs, margins=(8, 8, 8, 8)), self.side, spacing=0, parent=sidebar)
+        box("v", tabs, 8, self.side, spacing=0, parent=sidebar)
 
         # main: one changed file
         self.file_badge = badge("mod")

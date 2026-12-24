@@ -94,3 +94,17 @@ def test_the_windows_title_bar_tells_menus_buttons_and_caption_apart(window):
     assert bar.zone(bar.rect().center()) == "caption"
     bar.show_state(True)
     assert bar.maximise.text() == gui.TitleBar.GLYPHS["restore"]
+
+
+def test_the_toolbar_text_fits_and_the_tabs_are_equal_halves(window, repo):
+    window.open_folder(repo.root)
+    window.show()
+    work = window.work
+    wait_for(lambda: work.workspace.isVisible() and work.workspace.height() > 40)
+    for segment in (work.workspace, work.cad, work.pull):
+        assert segment.rect().contains(segment.value.geometry())
+    assert abs(work.tab_changes.width() - work.tab_history.width()) <= 1
+
+
+def test_icons_read_the_css_colour_tokens():
+    assert gui.theme.colour(gui.C["secondary"]).getRgb() == (255, 255, 255, 153)

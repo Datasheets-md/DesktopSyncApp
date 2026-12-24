@@ -46,6 +46,12 @@ def glyph(name):
     return chr(_codes()[name])
 
 
+def colour(value):
+    """A token as a QColor, which does not read CSS's rgba() and would turn it black."""
+    m = re.fullmatch(r"rgba\((\d+),(\d+),(\d+),([\d.]+)\)", value)
+    return QColor(int(m[1]), int(m[2]), int(m[3]), round(float(m[4]) * 255)) if m else QColor(value)
+
+
 def icon(name, color=C["azure"], size=20):
     """An icon from the icon font, drawn at twice the size so it stays sharp on a HiDPI screen."""
     pixmap = QPixmap(size * 2, size * 2)
@@ -54,7 +60,7 @@ def icon(name, color=C["azure"], size=20):
     font = QFont(ICONS)
     font.setPixelSize(size * 2)
     painter.setFont(font)
-    painter.setPen(QColor(color))
+    painter.setPen(colour(color))
     painter.drawText(QRectF(0, 0, size * 2, size * 2), Qt.AlignCenter, glyph(name))
     painter.end()
     pixmap.setDevicePixelRatio(2)
@@ -127,11 +133,13 @@ QPushButton[kind="primary"] {{ background: {CTA}; border: 0; color: #ffffff; fon
                                min-height: 25px; border-radius: 12px; padding: 0 14px; }}
 QPushButton[kind="primary"]:hover {{ background: {C['primary_strong']}; }}
 QPushButton[kind="primary"]:disabled {{ background: {C['high']}; color: {C['tertiary']}; }}
-QPushButton[kind="tab"] {{ border: 0; border-radius: 12px; min-height: 24px; font-size: 12px; font-weight: 600;
-                           color: {C['secondary']}; }}
-QPushButton[kind="tab"]:checked {{ background: {C['highest']}; color: {C['strong']}; }}
+QPushButton[kind="tab"] {{ border: 0; border-bottom: 2px solid transparent; border-radius: 0; min-height: 28px;
+                           font-size: 12px; font-weight: 600; color: {C['secondary']}; }}
+QPushButton[kind="tab"]:hover {{ background: {C['container']}; }}
+QPushButton[kind="tab"]:checked {{ border-bottom-color: {C['primary']}; color: {C['strong']}; }}
+QPushButton#History {{ border-left: 1px solid {C['hairline_strong']}; }}
 QPushButton[kind="segment"] {{ border: 0; border-right: 1px solid {C['hairline']}; border-radius: 0;
-                               padding: 0; text-align: left; }}
+                               min-height: 0; padding: 0; text-align: left; }}
 QPushButton[kind="segment"]:hover, QPushButton[kind="segment"][open="true"] {{ background: {C['container']}; }}
 QPushButton[kind="action"] {{ border: 1px solid {C['hairline']}; border-radius: 12px; background: {C['container']};
                               color: {C['strong']}; font-size: 13px; font-weight: 600; min-height: 52px;
@@ -144,6 +152,7 @@ QPushButton[kind="avatar"] {{ border: 0; border-radius: 12px; min-height: 25px; 
                               font-weight: 600; font-size: 10px; }}
 QPushButton[kind="icon"] {{ min-width: 25px; max-width: 25px; min-height: 25px; max-height: 25px; padding: 0;
                             border-radius: 12px; }}
+QPushButton[kind="close"] {{ min-width: 25px; max-width: 25px; padding: 0; border: 0; border-radius: 6px; }}
 QPushButton[kind="link"] {{ border: 0; padding: 0; min-height: 0; color: {C['primary_soft']}; font-family: "{BODY}"; }}
 QPushButton[kind="link"]:hover {{ background: transparent; color: #ffffff; }}
 
@@ -162,7 +171,7 @@ QCheckBox::indicator:checked {{ background: {C['primary']}; border-color: {C['pr
 
 QFrame#Toolbar {{ background: {C['low']}; border-bottom: 1px solid {C['hairline']}; }}
 QFrame#Sidebar {{ background: {C['low']}; border-right: 1px solid {C['hairline']}; }}
-QFrame#Tabs {{ background: {C['container']}; border-radius: 15px; }}
+QFrame#Tabs {{ border-bottom: 1px solid {C['hairline_strong']}; }}
 QFrame[card="true"] {{ background: {LEAK}; border-radius: 12px; }}
 QFrame[card="panel"] {{ background: {LEAK}; border: 1px solid {C['hairline']}; border-radius: 12px; }}
 QFrame#CommitBox {{ background: {C['container']}; border-top: 1px solid {C['hairline_strong']}; }}
