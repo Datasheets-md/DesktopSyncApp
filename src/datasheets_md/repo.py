@@ -77,6 +77,8 @@ class Repo:
         (repo.root / ".gitignore").write_text(GITIGNORE)
         if workspace.get("cad_tool"):
             repo.state["workspace_cad_tool"] = workspace["cad_tool"]
+        if workspace.get("cad_price_quantity"):
+            repo.state["price_quantity"] = workspace["cad_price_quantity"]
         repo.save()
         return repo
 

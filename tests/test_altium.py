@@ -179,7 +179,7 @@ def test_a_server_without_altium_export_is_said(tmp_path):
 
 
 def test_an_altium_workspace_clones_with_the_altium_library(server, tmp_path, monkeypatch):
-    monkeypatch.setattr(sync, "_cad_tool", lambda client, workspace: "altium")
+    monkeypatch.setattr(sync, "_workspace", lambda client, workspace_id: {"cad_tool": "altium"})
     sync.clone(server, "7", tmp_path / "wc")
     repo = Repo.find(tmp_path / "wc")
     assert (repo.config()["cad"], sync.library_formats(repo)) == ("workspace", ["altium"])

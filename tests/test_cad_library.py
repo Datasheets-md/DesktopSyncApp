@@ -44,13 +44,28 @@ def test_the_formats_built(repo, cad, tool, formats):
 def test_a_tool_changed_on_the_web_rebuilds_on_the_next_pull(repo, server, monkeypatch):
     assert not sync.library_missing(repo)
     built = []
-    monkeypatch.setattr(sync, "_cad_tool", lambda client, workspace: "altium")
+    monkeypatch.setattr(sync, "_workspace", lambda client, workspace_id: {"cad_tool": "altium"})
     monkeypatch.setattr(library, "build", lambda client, out, formats, **kw: built.append(formats) or
                         {"files": {}, "components": 0, "tables": 0, "symbols": 0, "footprints": 0})
     said = []
     sync.pull(repo, server, say=said.append)
     assert built == [["altium"]] and "The workspace's CAD tool is now Altium" in said
     assert not sync.library_missing(repo)
+
+
+def test_a_price_quantity_changed_on_the_web_rebuilds_on_the_next_pull(repo, server, monkeypatch):
+    built, workspace = [], {"cad_price_quantity": 1000}
+    monkeypatch.setattr(sync, "_workspace", lambda client, workspace_id: workspace)
+    monkeypatch.setattr(library, "build", lambda client, out, formats, **kw: built.append(formats) or
+                        {"files": {}, "components": 0, "tables": 0, "symbols": 0, "footprints": 0})
+    sync.pull(repo, server, say=lambda _: None)
+    assert not built
+    workspace["cad_price_quantity"] = 100
+    said = []
+    sync.pull(repo, server, say=said.append)
+    assert len(built) == 1 and "Library prices are now for 100 pcs" in said
+    sync.pull(repo, server, say=lambda _: None)
+    assert len(built) == 1
 
 
 def test_a_library_from_2_9_1_is_not_rebuilt_for_the_new_setting(repo):

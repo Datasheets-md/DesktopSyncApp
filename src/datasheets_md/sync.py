@@ -218,13 +218,15 @@ def resolve_workspace(client, ident):
 def _cad_tool(client, workspace):
     """The workspace's CAD tool (`kicad`, `altium`, ...), which `cad = "workspace"` in
     dsmd.toml builds; None when the server does not say."""
-    if "cad_tool" in workspace:
-        return workspace["cad_tool"]
+    return (workspace if "cad_tool" in workspace else _workspace(client, workspace["id"])).get("cad_tool")
+
+
+def _workspace(client, workspace_id):
+    """The workspace as `/workspaces/` lists it; {} when the server does not say."""
     try:
-        return next((w.get("cad_tool") for w in client.get("/workspaces/", workspace=False) or []
-                     if w.get("id") == workspace["id"]), None)
+        return next((w for w in client.get("/workspaces/", workspace=False) or [] if w.get("id") == workspace_id), {})
     except ApiError:
-        return None
+        return {}
 
 
 def clone(client, workspace_ident, directory, parts=None, say=_quiet, cad=None):
@@ -236,13 +238,13 @@ def clone(client, workspace_ident, directory, parts=None, say=_quiet, cad=None):
     workspace = resolve_workspace(client, workspace_ident)
     client.workspace_id = workspace["id"]
     manifest = _manifest(client, parts=parts)
-    tool = _cad_tool(client, workspace)
+    cad_settings = {"cad_tool": _cad_tool(client, workspace), "cad_price_quantity": workspace.get("cad_price_quantity")}
     workspace = {**manifest["workspace"]}
     repo = Repo.unfinished(directory, client.server, workspace["id"])
     if repo:
         say(f"Continuing the clone in {repo.root}")
     else:
-        repo = Repo.create(directory, client.server, {**workspace, "cad_tool": tool})
+        repo = Repo.create(directory, client.server, {**workspace, **cad_settings})
     if cad is not None:
         repo.set_config(cad=cad)
     with repo.lock():
@@ -526,7 +528,7 @@ def pull(repo, client, *, rebuild_library=False, say=_quiet):
     repo.save()
     shutil.rmtree(repo.dot / "incoming", ignore_errors=True)
     changed = summary["changed_files"] or summary["new_parts"] or summary["removed_parts"] or dropped
-    _refresh_cad_tool(repo, client, say)
+    _refresh_cad_settings(repo, client, say)
     report["library_built"] = bool(changed or rebuild_library or library_missing(repo) or revised or gone
                                    or repo.state.get("cad_epoch") != repo.state.get("library_epoch"))
     if report["library_built"]:
@@ -588,9 +590,17 @@ def _pull_datasheets(repo, listed, pending, report):
         del have[folder]
 
 
-def _refresh_cad_tool(repo, client, say):
-    """Re-read the workspace's CAD tool, so a change made on the web reaches the next pull."""
-    tool = _cad_tool(client, {"id": repo.state["workspace_id"]})
+def _refresh_cad_settings(repo, client, say):
+    """Re-read the workspace's CAD tool and the quantity its library prices are for, so a
+    change made on the web reaches the next pull."""
+    workspace = _workspace(client, repo.state["workspace_id"])
+    tool, quantity = workspace.get("cad_tool"), workspace.get("cad_price_quantity")
+    if quantity and quantity != repo.state.get("price_quantity", 1000):     # 1000: before it was a setting
+        repo.state["library_pending"] = True
+        say(f"Library prices are now for {quantity:,} pcs")
+    if quantity:
+        repo.state["price_quantity"] = quantity
+        repo.save()
     if tool and tool != repo.state.get("workspace_cad_tool"):
         repo.state["workspace_cad_tool"] = tool
         repo.save()
