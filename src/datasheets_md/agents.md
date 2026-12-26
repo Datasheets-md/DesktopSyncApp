@@ -24,6 +24,7 @@ shell; add `--json` to any command for machine-readable output.
    original PDF (unless `dsmd.toml` sets `pdf = false`). Each additional
    document of the family has the same three in `documents/<pdf name>/`
    (`documents:` in `part.yaml` lists them).
+     A PDF you put in `documents/` becomes one (see "Adding documents" below).
    - `settings/mappings/<id>-<name>.yaml`, `settings/symbol_style.yaml` -- the
      workspace's settings (see below; owner or admin only).
 4. `dsmd diff` -- and show the diff to the user before pushing.
@@ -415,6 +416,33 @@ the listings were refreshed on the server (opening the part's Distributors page
 refreshes those older than a day). You cannot refresh them from dsmd. When the
 user needs current numbers, give them the date and the part's `web_url` (in
 `part.yaml`), where opening the Distributors page fetches fresh ones.
+
+## Adding documents
+
+When the datasheet leaves something to another document (a package outline
+drawing, a land pattern, an app note, an errata), add that PDF to the family:
+
+1. Put it in the family's `documents/` folder (make the folder when there is
+   none): `parts/<family>/documents/<name>.pdf`. The file's name becomes the
+   document's name, so give it a telling one (`onsemi-318-08-SOT-23.pdf`).
+   Several at once are fine.
+2. `dsmd status` lists it as `new`; `dsmd push -m "..."` uploads it. The server
+   then digitises it, which takes minutes; `dsmd status` says `digitising`.
+3. `dsmd pull` brings `documents/<name>/` with its `datasheet.md`, `images/` and
+   PDF, in place of the file you dropped. Until then a pull changes nothing. If
+   the server could not digitise it, the pull and `dsmd status` say why.
+4. Cite it like the datasheet: the element ids in its `datasheet.md` go in the
+   same `source` / `sources` fields.
+
+To remove a document, delete its whole `documents/<name>/` folder and push;
+first point the rows that cite it elsewhere. `dsmd restore` undoes the deletion
+before the push. A document that came from the public library cannot be removed.
+
+A document you add stays in this workspace and belongs to all of the family's
+parts. It is not proposed to the public library. It does not use the monthly
+datasheet allowance, but the plan's page limit per file applies, and a PDF may be
+at most 50 MB. Ask the user before you add a document whose licence forbids
+sharing it, or one that carries a personal download watermark.
 
 ## Adding part numbers
 

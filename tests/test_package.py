@@ -133,7 +133,7 @@ def test_removed_part_takes_its_drawing_along(repo, server, rel, previews):
     package_view.draw(repo, server, "SN74HC00N")
     uuid = repo.resolve("SN74HC00N")
     sync.restore(repo, rel)
-    server.delete(uuid)
+    server.delete_part(uuid)
     sync.pull(repo, server)
     assert not repo.working(PATH).exists()
 

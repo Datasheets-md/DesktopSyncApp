@@ -139,6 +139,7 @@ def cmd_status(args, out):
         lines.append(f"{part['path']}/")
         lines += [f"    {f['state']:<18} {f['name']}" for f in part["files"]]
     lines += [f"{s['state']:<22} {s['path']}" for s in report["settings"] + report["datasheets"] + report["families"]]
+    lines += [f"{d['state']:<22} {d['path']}" + (f": {d['error']}" if d.get("error") else "") for d in report["documents"]]
     lines += [f"generated, will be overwritten: {p}" for p in report["generated_edited"]]
     lines += [f"untracked, ignored: {p}/" for p in report["untracked"]]
     lines += [_upstream_line(n) for n in report["upstream"]]
@@ -179,6 +180,11 @@ def cmd_push(args, out):
         result = sync.push(repo, client, args.message, say=out.say)
     lines = []
     for r in result["applied"]:
+        if r.get("document"):
+            lines.append(f"{r['document']:<9} {r['path']}" + (
+                ": the server is digitising it; dsmd pull in a few minutes brings its text"
+                if r["document"] == "uploaded" else ""))
+            continue
         lines.append(f"applied   {r['path']}")
         note = r.get("upstream")
         if note and note["touched"]:

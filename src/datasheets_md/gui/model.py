@@ -11,6 +11,8 @@ BADGES = {
     "conflicted": ("conflict", "Conflict: resolve the <<<<<<< markers, then push"),
     "read-only-edited": ("warn", "Read-only: this edit is not pushed and a pull replaces it"),
     "saved-local-copy": ("info", "Your copy of a read-only file, saved by a pull"),
+    "digitising": ("info", "Uploaded; the server is digitising it. Pull to get its text"),
+    "failed": ("warn", "The server could not digitise it; delete the file and push to remove it"),
     "generated": ("warn", "Generated: the next pull rebuilds it"),
 }
 PUSHABLE = {"modified", "new", "deleted"}
@@ -33,6 +35,8 @@ def changes(report):
         for s in report.get(kind, []):
             folder, _, name = s["path"].rpartition("/")
             add(folder.rsplit("/", 1)[-1] or kind, name, s["path"], s["state"])
+    for d in report.get("documents", []):
+        add(d["path"].split("/")[1], d["path"].rsplit("/", 1)[-1], d["path"], d["state"])
     for path in report["generated_edited"]:
         add("library", path.split("/", 1)[-1], path, "generated")
     return rows

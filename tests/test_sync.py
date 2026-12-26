@@ -386,7 +386,7 @@ def test_incremental_pull_reads_only_changes_and_deletions(tmp_path, server):
     report = sync.pull(repo, server)
     assert report["changed_files"] == 1 and "pin-c" in repo.read(repo.working(f"{PATH}/pins.csv"))
     assert repo.state["cursor"] == "1.0"
-    server.delete(PART)
+    server.delete_part(PART)
     assert sync.pull(repo, server)["removed_parts"] == 1
     assert repo.parts() == {} and repo.state["cursor"] == "1.1"
 

@@ -39,6 +39,10 @@ tool, or the pip of its venv); `dsmd self-update`, its name before 2.4.2, still
 works. Set `DSMD_NO_UPDATE_CHECK=1` to turn the check off; it also stays off
 under `CI` and with `--quiet`.
 
+To add a document to a family (a package outline, an app note, an errata), put the PDF in
+`parts/<family>/documents/` and `dsmd push`: the server digitises it, and a later `dsmd pull`
+brings `documents/<name>/` with its text and figures. Delete that folder and push to remove it.
+
 A clone of a large workspace can stop part way (network, Ctrl-C, a closed laptop)
 without losing what it downloaded: files reach the disk as they arrive, and running
 the same `dsmd clone` command again continues it. Until it finishes, `dsmd status`

@@ -90,3 +90,21 @@ class Client:
 
     def delete(self, path, **kw):
         return self.request("DELETE", path, **kw)
+
+    def put_file(self, url, path, headers):
+        """PUT a file to a presigned storage URL: signed itself, so no credential goes with it."""
+        for attempt in range(RETRIES + 1):
+            try:
+                with open(path, "rb") as fh:
+                    resp = self.session.put(url, data=fh, headers=headers, timeout=600)
+            except requests.RequestException as exc:
+                error = ApiError(f"the upload failed: {exc}")
+            else:
+                if resp.status_code < 400:
+                    return
+                error = ApiError(f"the upload failed: HTTP {resp.status_code}", resp.status_code)
+                if resp.status_code not in RETRY_STATUSES:
+                    raise error
+            if attempt < RETRIES:
+                time.sleep(2 ** attempt)
+        raise error

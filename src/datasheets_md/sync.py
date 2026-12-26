@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import yaml
 
-from . import __version__, library
+from . import __version__, documents, library
 from .http import ApiError
 from .merge import has_conflict, merge
 from .repo import Repo, RepoError
@@ -28,7 +28,7 @@ MAPPINGS_DIR = "settings/mappings"
 EDITABLE = ("parameters.jsonl", "pins.csv", "cad.yaml")
 MARKDOWN = "datasheet.md"      # one per family folder, and per additional document (<family>/documents/<pdf name>/)
 IMAGES = "images"               # the figures datasheet.md links to, next to it
-DOCUMENTS = "documents"         # a family folder's additional documents
+DOCUMENTS = documents.DOCUMENTS  # a family folder's additional documents
 FAMILY_FILES = ("family.yaml", "ordering.csv")   # the family folder's own editable files
 # a part's stored distributor listings: read-only, outside its revisions (manifest `distributors`)
 DISTRIBUTORS = "distributors.yaml"
@@ -308,6 +308,7 @@ def _clone_files(repo, client, manifest, say):
             family.setdefault(folder, {})[name] = got["etag"]
         repo.save()
     _sync_pdfs(repo, client, manifest, say)
+    documents.pulled(repo, manifest, {"warnings": []})
     files = sum(recorded(uuid, name) is not None for uuid, name, _ in wanted.values())
     files += sum(len(names) for names in family.values())
     return files, sum(folder in have for folder in listed)
@@ -501,6 +502,7 @@ def pull(repo, client, *, rebuild_library=False, say=_quiet):
     _drop_family_files(repo, manifest, report)
     pdfs_before = json.dumps(repo.state.get("pdfs") or {}, sort_keys=True)
     report["pdfs"] = _sync_pdfs(repo, client, manifest, say)
+    documents.pulled(repo, manifest, report)
     for uuid in gone:
         entry = parts.pop(uuid)
         dirty = [n for n in entry["files"] if not _unmodified(repo, f"{entry['path']}/{n}")]
@@ -735,8 +737,10 @@ def status(repo):
         if state:
             settings.append({"path": rel, "state": state})
     settings += [{"path": rel, "state": "new"} for rel in _new_mappings(repo)]
+    extra = documents.status(repo)
+    removed = {d["path"] for d in extra if d["state"] == "deleted"}
     datasheets = []
-    for folder in sorted(repo.state.get("datasheets", {})):
+    for folder in sorted(f for f in repo.state.get("datasheets", {}) if f not in removed):
         rel = f"{folder}/{MARKDOWN}"
         state = _file_state(repo, rel, MARKDOWN)
         if state:
@@ -760,14 +764,15 @@ def status(repo):
                 if rel not in tracked:
                     untracked.append(rel)
     generated = [f"{LIBRARY_DIR}/{rel}" for rel in library.edited(str(repo.working(LIBRARY_DIR)), repo.state.get("library"))]
+    to_push = documents.to_push(extra)
     incomplete, missing = bool(repo.state.get("incomplete")), library_missing(repo)
     return {"workspace": {"id": repo.state["workspace_id"], "name": repo.state.get("workspace_name")},
             "server": repo.state["server"], "parts": parts, "settings": settings, "datasheets": datasheets,
-            "families": families, "untracked": untracked, "generated_edited": generated,
+            "families": families, "documents": extra, "untracked": untracked, "generated_edited": generated,
             "upstream": upstream_notes(repo), "incomplete": _resume_command(repo) if incomplete else None,
             "library_missing": missing,
-            "nothing_to_push": not (parts or settings or datasheets or families or generated),
-            "clean": not (parts or settings or datasheets or families or generated or incomplete or missing)}
+            "nothing_to_push": not (parts or settings or datasheets or families or to_push or generated),
+            "clean": not (parts or settings or datasheets or families or to_push or generated or incomplete or missing)}
 
 
 def _selected(repo, target):
@@ -776,6 +781,7 @@ def _selected(repo, target):
     paths += list(repo.state.get("settings", {})) + _new_mappings(repo)
     paths += [f"{folder}/{MARKDOWN}" for folder in repo.state.get("datasheets", {})]
     paths += [f"{folder}/{name}" for folder, names in _family_files(repo).items() for name in names]
+    paths += [d["path"] for d in documents.to_push(documents.status(repo))]
     if not target:
         return paths
     rel = os.path.relpath(os.path.abspath(target), repo.root) if os.path.exists(target) else target.rstrip("/")
@@ -788,8 +794,12 @@ def _selected(repo, target):
 
 
 def diff(repo, target=None):
-    out = []
+    out, extra = [], {d["path"]: d["state"] for d in documents.status(repo)}
     for rel in _selected(repo, target):
+        if rel in extra:
+            sides = ("/dev/null", f"b/{rel}") if extra[rel] == "new" else (f"a/{rel}", "/dev/null")
+            out.append("Binary files {} and {} differ\n".format(*sides))
+            continue
         local, base = repo.read(repo.working(rel)), repo.read(repo.base(rel))
         if local == base:
             continue
@@ -799,8 +809,14 @@ def diff(repo, target=None):
 
 
 def restore(repo, target=None):
-    restored = []
+    restored, extra = [], {d["path"]: d["state"] for d in documents.status(repo)}
     for rel in _selected(repo, target):
+        if rel in extra:
+            if extra[rel] == "deleted" and rel not in repo.state.get("uploads", {}):
+                documents.restore(repo, rel)
+                repo.save()
+                restored.append(f"{rel} (dsmd pull brings its figures and PDF back)")
+            continue
         base = repo.read(repo.base(rel))
         if base is not None and repo.read(repo.working(rel)) != base:
             repo.write(repo.working(rel), base)
@@ -854,7 +870,8 @@ def push(repo, client, message, say=_quiet):
             families.setdefault(folder, {"files": {}})["files"][name] = {
                 "base_etag": _family_files(repo)[folder][name], "content": repo.read(repo.working(f["path"]))}
     result = {"applied": [], "stale": [], "rejected": []}
-    if not items and not settings and not datasheets and not families:
+    extra = documents.to_push(report["documents"])
+    if not items and not settings and not datasheets and not families and not extra:
         return result
     cad_changed, cad_parts = False, set()
     # one request when only settings changed; none when only datasheets did (an empty push is a 400)
@@ -919,6 +936,7 @@ def push(repo, client, message, say=_quiet):
                 repo.put(f"{folder}/{name}", file["content"])
                 _family_files(repo).setdefault(folder, {})[name] = file["etag"]
             added_parts |= "ordering.csv" in batch[folder]["files"]
+    documents.push(repo, client, extra, result, say)
     repo.save()
     if added_parts:                 # a new ordering row is a new part: bring its folder in
         result["pull"] = pull(repo, client, say=say)
